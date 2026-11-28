@@ -16,6 +16,7 @@ using HostLoom.AspNetCore.DataProtection;
 builder.Services.AddHostLoomDataProtection(
     applicationName: "catalog-web",
     redisKey: "catalog:production:data-protection",
+    keyEncryptionCertificate: certificate,
     redisProfile: "catalog",
     configureRedis: options =>
         options.Configuration = builder.Configuration.GetConnectionString("Redis"));
@@ -36,6 +37,11 @@ registration and make the RSA private key available to every replica. Omitting t
 Protection to apply. With Redis persistence alone, the cookie remains protected and Data
 Protection writes the new key material to Redis without encrypting the key-ring XML.
 Microsoft recommends configuring explicit key encryption at rest for production.
+
+Outside Development, startup requires a certificate or an application-configured XML encryptor.
+To accept unencrypted Redis key-ring entries explicitly, pass `allowUnencryptedKeyRing: true`.
+Without an encryptor the adapter logs warning 4200. Restrict Redis read and write access to the
+ring key to the application identity and protect its backups. Hosted applications connect during startup.
 
 If you are using HostLoom 0.22.0 and need certificate-free registration, use Microsoft's
 `AddDataProtection().SetApplicationName(...).PersistKeysToStackExchangeRedis(...)`

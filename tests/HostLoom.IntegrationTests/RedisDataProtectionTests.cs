@@ -15,6 +15,8 @@ using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using StackExchange.Redis;
@@ -28,6 +30,93 @@ public sealed class RedisDataProtectionTests
     private const string Profile = "catalog";
     private const int Database = 6;
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("Production", false, false, false)]
+    [InlineData("Staging", false, false, false)]
+    [InlineData("Production", true, false, true)]
+    [InlineData("Development", false, false, true)]
+    [InlineData("Production", false, true, true)]
+    public void StartupValidatesTheFinalKeyEncryptor(
+        string environment,
+        bool allowPlaintext,
+        bool encrypted,
+        bool valid
+    )
+    {
+        var builder = Host.CreateApplicationBuilder(
+            new HostApplicationBuilderSettings { EnvironmentName = environment }
+        );
+        var logs = Substitute.For<ILoggerProvider>();
+        var logger = Substitute.For<ILogger>();
+        logs.CreateLogger("HostLoom.AspNetCore.DataProtection").Returns(logger);
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddHostLoomDataProtection(
+            Profile,
+            "catalog:keys",
+            allowPlaintext,
+            configureRedis: options => options.Configuration = RedisAvailability.Configuration
+        );
+        if (encrypted)
+            builder.Services.Configure<KeyManagementOptions>(options =>
+                options.XmlEncryptor = Substitute.For<IXmlEncryptor>()
+            );
+        using var host = builder.Build();
+        var startup = host.Services.GetRequiredService<IStartupValidator>();
+        if (valid)
+            startup.Validate();
+        else
+        {
+            var error = Assert.Throws<OptionsValidationException>(startup.Validate);
+            Assert.Contains("allowUnencryptedKeyRing", error.Message, StringComparison.Ordinal);
+        }
+        Assert.Equal(
+            valid && !encrypted,
+            logger
+                .ReceivedCalls()
+                .Any(call => call.GetArguments() is [LogLevel.Warning, EventId { Id: 4200 }, ..])
+        );
+    }
+
+    [Fact]
+    public async Task HostingWarmsTheDatabaseUsedByTheSynchronousRepository()
+    {
+        using var connection = Substitute.For<IConnectionMultiplexer>();
+        var connected = new TaskCompletionSource<IConnectionMultiplexer>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var requested = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var db = Substitute.For<IDatabase>();
+        connection.GetDatabase(Arg.Any<int>(), Arg.Any<object>()).Returns(db);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddHostLoomDataProtection(
+            Profile,
+            "catalog:keys",
+            allowUnencryptedKeyRing: true,
+            configureRedis: options =>
+                options.ConnectionFactory = _ =>
+                {
+                    requested.TrySetResult();
+                    return connected.Task;
+                }
+        );
+        using var host = builder.Build();
+        var starting = host.StartAsync(Token);
+        await requested.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.False(starting.IsCompleted);
+        connected.SetResult(connection);
+        await starting.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        var repository = host
+            .Services.GetRequiredService<IOptions<KeyManagementOptions>>()
+            .Value.XmlRepository!;
+        connection.ClearReceivedCalls();
+        repository.GetAllElements();
+        repository.GetAllElements();
+        connection.DidNotReceiveWithAnyArgs().GetDatabase();
+        await host.StopAsync(Token);
+    }
 
     [Fact]
     public async Task OmittedCertificatePreservesApplicationKeyEncryptor()
@@ -245,7 +334,12 @@ public sealed class RedisDataProtectionTests
                     o.DatabaseIndex = Database;
                 });
             if (certificate is null)
-                builder.Services.AddHostLoomDataProtection(appName, key, redisProfile: Profile);
+                builder.Services.AddHostLoomDataProtection(
+                    appName,
+                    key,
+                    allowUnencryptedKeyRing: true,
+                    redisProfile: Profile
+                );
             else
                 builder.Services.AddHostLoomDataProtection(
                     appName,

@@ -9,6 +9,7 @@ using HostLoom.AspNetCore.DataProtection;
 builder.Services.AddHostLoomDataProtection(
     applicationName: "catalog-web",
     redisKey: "catalog:production:data-protection",
+    keyEncryptionCertificate: certificate,
     redisProfile: "catalog",
     configureRedis: redis => redis.Configuration = builder.Configuration.GetConnectionString("Redis"));
 ```
@@ -19,6 +20,11 @@ and make its private key available to every replica. Omitting the argument (or p
 `null`) leaves the choice of key encryption to the application. With Redis persistence
 alone, Data Protection still protects cookies and writes unencrypted key material to Redis.
 [Microsoft key storage guidance](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/implementation/key-storage-providers?view=aspnetcore-10.0#redis)
+
+Outside Development, startup requires a certificate or an application-configured XML encryptor.
+To accept unencrypted Redis key-ring entries explicitly, pass `allowUnencryptedKeyRing: true`.
+Without an encryptor the adapter logs warning 4200. Restrict Redis read and write access to the
+ring key to the application identity and protect its backups. Hosted applications connect during startup.
 
 Omit `configureRedis` to reuse a profile already configured with `UseRedis`, or omit
 `redisProfile` to use the default connection. The profile selects the connection and database.
