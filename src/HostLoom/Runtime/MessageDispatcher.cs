@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace HostLoom;
 
-internal sealed class MessageDispatcher
+internal sealed partial class MessageDispatcher
 {
     /// <summary>Fault type reported for any handler failure the caller is not allowed to read.</summary>
     internal const string HandlerFaultType = "HandlerFault";
@@ -47,6 +47,39 @@ internal sealed class MessageDispatcher
     private readonly ILogger<MessageDispatcher> _logger;
     private readonly TimeProvider _clock;
     private readonly ReceiveAdmission _admission;
+
+    // Destinations come from endpoint registration. Never index this table by a wire type.
+    private readonly Lock _warningsGate = new();
+    private readonly Dictionary<
+        RequestAddress,
+        (DateTimeOffset Next, long Suppressed)
+    > _unknownWarnings = [];
+
+    [LoggerMessage(
+        3320,
+        LogLevel.Warning,
+        "An unregistered message type reached endpoint '{Endpoint}'. Suppressed {Suppressed} similar warnings since the previous report."
+    )]
+    private static partial void LogUnknownType(ILogger logger, string endpoint, long suppressed);
+
+    private void WarnUnknownType(RequestAddress endpoint, DateTimeOffset now)
+    {
+        if (!_logger.IsEnabled(LogLevel.Warning))
+            return;
+        long suppressed;
+        lock (_warningsGate)
+        {
+            _unknownWarnings.TryGetValue(endpoint, out var previous);
+            if (previous.Next > now)
+            {
+                _unknownWarnings[endpoint] = (previous.Next, previous.Suppressed + 1);
+                return;
+            }
+            suppressed = previous.Suppressed;
+            _unknownWarnings[endpoint] = (now.AddSeconds(10), 0);
+        }
+        LogUnknownType(_logger, endpoint.Value, suppressed);
+    }
 
     public MessageDispatcher(
         HostLoomConfiguration configuration,
@@ -95,8 +128,7 @@ internal sealed class MessageDispatcher
             if (_logger.IsEnabled(LogLevel.Information))
             {
                 _logger.LogInformation(
-                    "Request '{MessageType}' on endpoint '{Endpoint}' expired at {ExpiresAt} and was not handled.",
-                    request.MessageType,
+                    "Request on endpoint '{Endpoint}' expired at {ExpiresAt} and was not handled.",
                     endpoint.Value,
                     expiresAt
                 );
@@ -118,17 +150,13 @@ internal sealed class MessageDispatcher
                 { "messaging.message.type", UnknownMessageTypeTag },
                 { HostLoomDiagnostics.MessageKindTag, HostLoomDiagnostics.RequestKind },
             };
-            _logger.LogWarning(
-                "No handler is registered for '{MessageType}' on endpoint '{Endpoint}'.",
-                request.MessageType,
-                endpoint.Value
-            );
+            WarnUnknownType(endpoint, now);
             return EncodeFault(
                 request,
                 unknownTags,
                 new RemoteFault(
                     HandlerNotFoundFaultType,
-                    $"No handler is registered for '{request.MessageType}' on endpoint '{endpoint}'."
+                    $"No handler is registered for this message type on endpoint '{endpoint}'."
                 )
             );
         }
@@ -148,7 +176,7 @@ internal sealed class MessageDispatcher
                 tags,
                 new RemoteFault(
                     ResponseTypeMismatchFaultType,
-                    $"Request declares response '{request.ResponseType}', but '{request.MessageType}' returns '{registeredResponseType}'."
+                    "The declared response type does not match the registered request contract."
                 )
             );
         }
@@ -372,6 +400,10 @@ internal sealed class MessageDispatcher
     private byte[] EncodeFault(MessageEnvelope request, in TagList tags, RemoteFault fault)
     {
         HostLoomDiagnostics.Faults.Add(1, tags);
+        var responseType =
+            request.ResponseType.Length <= 256 && !request.ResponseType.Any(char.IsControl)
+                ? request.ResponseType
+                : "Fault";
         var envelope = new MessageEnvelope
         {
             MessageId = Guid.NewGuid(),
@@ -379,9 +411,9 @@ internal sealed class MessageDispatcher
             ConversationId = request.ConversationId ?? request.MessageId,
             InitiatorId = request.CorrelationId ?? request.MessageId,
             Kind = MessageKind.Fault,
-            MessageType = request.ResponseType,
-            ResponseType = request.ResponseType,
-            SentAt = DateTimeOffset.UtcNow,
+            MessageType = responseType,
+            ResponseType = responseType,
+            SentAt = _clock.GetUtcNow(),
             Body = [],
             Fault = fault,
         };
