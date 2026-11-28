@@ -7,9 +7,7 @@ have a running host and understand the three registrations every HostLoom
 application makes.
 
 !!! note "What you need"
-    The [.NET SDK 10.0.400](https://dotnet.microsoft.com/download/dotnet/10.0)
-    or later. Nothing else — the in-memory transport has no external
-    dependencies.
+    Install the [.NET 10 SDK or later](https://dotnet.microsoft.com/download/dotnet) to create the worker. The repository uses SDK 11.0.100. The in-memory transport runs without a broker.
 
 ## 1. Create the project
 

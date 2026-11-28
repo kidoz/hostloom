@@ -78,8 +78,7 @@ section serves one distinct reader need.
 
 ## Requirements
 
-- [.NET SDK 10.0.400](https://dotnet.microsoft.com/download/dotnet/10.0)
-  or later.
+- HostLoom packages target .NET 10. Building this repository uses the [.NET SDK 11.0.100](https://dotnet.microsoft.com/download/dotnet/11.0). Running its tests and examples also requires the [ASP.NET Core 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 - A RabbitMQ or Kafka broker only when those transports are used;
   `HostLoom.Pipelines` and the in-memory transport have no external
   dependencies.

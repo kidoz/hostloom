@@ -7,6 +7,7 @@ recorded in `CHANGELOG.md`.
 
 | Package | Purpose |
 | --- | --- |
+| `HostLoom.Conformance` | xUnit v3 provider contract suites. See [Verify a custom inbox or outbox store](../how-to/implement-a-store.md). |
 | `HostLoom` | Typed request/response and event runtime |
 | `HostLoom.Pipelines` | Transport-neutral asynchronous pipelines |
 | `HostLoom.Pipelines.DependencyInjection` | Named stages, per-run resolution, and instrumentation |
@@ -191,7 +192,7 @@ package states that rather than asserting a compatibility it cannot verify.
 | --- | --- |
 | Target framework | `net10.0` (analyzers: `netstandard2.0`) |
 | Language version | C# 14 |
-| SDK pin | 10.0.400 (`global.json`, `rollForward: latestPatch`) |
+| SDK pin | 11.0.100 (pinned in `global.json`) |
 | License | MIT |
 
 The routine .NET pull-request/main workflow and release workflow publish and execute all six

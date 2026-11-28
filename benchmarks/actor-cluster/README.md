@@ -15,7 +15,7 @@ The environment was one Docker Desktop Linux ARM64 VM, Engine 29.9.3, applicatio
 
 ## Reproduce
 
-Use the repository's .NET 10 SDK, Python 3.10 or newer, and Docker with Linux containers. Run from the repository root, using a fresh output directory for each trial.
+Use the SDK 11.0.100 selected by the repository, Python 3.10 or newer, and Docker with Linux containers. The host publishes the net10.0 application and the member containers execute it on the pinned ASP.NET Core 10.0.15 image. Run from the repository root, using a fresh output directory for each trial.
 
 ```sh
 python3 benchmarks/actor-cluster/run.py --output artifacts/actor-cluster/trial-01
