@@ -4,6 +4,8 @@
     <PackageId>HostLoom</PackageId>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HostLoom.Decoder.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Fuzz" />
     <!-- Narrow package references instead of a Microsoft.AspNetCore.App framework reference:
          the kernel uses only Microsoft.Extensions.* hosting, DI, logging, options, and health
          check abstractions. -->

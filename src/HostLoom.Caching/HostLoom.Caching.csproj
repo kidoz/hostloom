@@ -7,6 +7,8 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HostLoom.Decoder.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Fuzz" />
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup>
@@ -14,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="HostLoom.Caching.DependencyInjection" />
-    <InternalsVisibleTo Include="HostLoom.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Caching.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Messaging.Tests" />
   </ItemGroup>
 </Project>

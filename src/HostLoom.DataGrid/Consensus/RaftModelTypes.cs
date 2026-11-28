@@ -5,7 +5,8 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("HostLoom.DataGrid.Transport")]
 [assembly: InternalsVisibleTo("HostLoom.DataGrid.Runtime")]
 [assembly: InternalsVisibleTo("HostLoom.DataGrid.StorageProbe")]
-[assembly: InternalsVisibleTo("HostLoom.Tests")]
+[assembly: InternalsVisibleTo("HostLoom.DataGrid.Tests")]
+[assembly: InternalsVisibleTo("HostLoom.Fuzz")]
 [assembly: InternalsVisibleTo("HostLoom.DataGrid.ProcessProbe")]
 
 namespace HostLoom.DataGrid.Consensus;

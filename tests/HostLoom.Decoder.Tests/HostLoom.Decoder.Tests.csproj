@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <PackageReference Include="CsCheck" />
+    <Compile Include="../HostLoom.Fuzz/StableRoundTrips.cs" Link="StableRoundTrips.cs" />
+    <ProjectReference Include="../../src/HostLoom.AspNetCore.WebSockets/HostLoom.AspNetCore.WebSockets.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Redis/HostLoom.Redis.csproj" />
+  </ItemGroup>
+</Project>

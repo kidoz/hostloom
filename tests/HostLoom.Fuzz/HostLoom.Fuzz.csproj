@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <!-- Exercise the experimental grid codecs alongside the released codecs. -->
+    <NoWarn>$(NoWarn);HLMEXP001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpFuzz" />
+    <PackageReference Include="xunit.v3.assert" />
+    <ProjectReference Include="../../src/HostLoom.AspNetCore.WebSockets/HostLoom.AspNetCore.WebSockets.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Redis/HostLoom.Redis.csproj" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid.Transport/HostLoom.DataGrid.Transport.csproj" />
+  </ItemGroup>
+</Project>
