@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
+import fc from "fast-check";
 
 import {
     decodeJsonPayload,
@@ -400,4 +401,49 @@ test("duplicate and escaped duplicate JSON properties are rejected", () => {
         const duplicate = frame.replace("{", `{${key}:"pong",`);
         assert.throws(() => decodeServerFrame(duplicate), HostLoomProtocolError);
     }
+});
+
+// A large string list exercises the non-key path for every token. The duplicate is the final key.
+test("checks a 64 KiB frame through its last property", () => {
+    const content = '{"values":[' + '"x",'.repeat(16370) + '"x"],"values":0}';
+    const json = content.padEnd(65536);
+    assert.equal(json.length, 65536);
+    let fastest = Number.POSITIVE_INFINITY;
+    for (let trial = 0; trial < 3; trial++) {
+        const start = performance.now();
+        assert.throws(() => decodeServerFrame(json), /Duplicate JSON frame property/);
+        fastest = Math.min(fastest, performance.now() - start);
+    }
+    assert.ok(fastest < 50, `64 KiB property scan took ${fastest} ms`);
+});
+
+test("generated JSON payloads survive UTF-8 and base64 round trips", () => {
+    fc.assert(
+        fc.property(fc.array(fc.record({ name: fc.string(), count: fc.integer() })), (value) => {
+            assert.equal(
+                JSON.stringify(decodeJsonPayload(encodeJsonPayload(value))),
+                JSON.stringify(value),
+            );
+        }),
+        { numRuns: 150 },
+    );
+});
+
+test("generated server fault frames preserve their message and reject duplicate keys", () => {
+    fc.assert(
+        fc.property(fc.string(), (message) => {
+            const json = JSON.stringify({
+                kind: "fault",
+                streamId: STREAM,
+                code: "request_failed",
+                message,
+            });
+            assert.deepEqual(decodeServerFrame(json), JSON.parse(json));
+            assert.throws(
+                () => decodeServerFrame(json.slice(0, -1) + ',"message":""}'),
+                HostLoomProtocolError,
+            );
+        }),
+        { numRuns: 150 },
+    );
 });

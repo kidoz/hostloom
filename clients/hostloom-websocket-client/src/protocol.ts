@@ -466,12 +466,15 @@ function canonicalize(frame: JsonObject): JsonObject {
 function assertUniqueJsonProperties(json: string): void {
     const scopes: (Set<string> | undefined)[] = [];
     const tokens = /"(?:\\.|[^"\\])*"|[{}[\]]/g;
+    const colon = /\s*:/y;
     for (const match of json.matchAll(tokens)) {
         const token = match[0];
         if (token === "{") scopes.push(new Set<string>());
         else if (token === "[") scopes.push(undefined);
         else if (token === "}" || token === "]") scopes.pop();
-        else if (/^\s*:/.test(json.slice(match.index + token.length))) {
+        else {
+            colon.lastIndex = match.index + token.length;
+            if (!colon.test(json)) continue;
             const keys = scopes.at(-1);
             const key = JSON.parse(token) as string;
             if (keys?.has(key)) throw new HostLoomProtocolError("Duplicate JSON frame property.");
