@@ -28,6 +28,7 @@ python-check:
     uv run --locked ruff format --check
     uv run --locked ruff check
     uv run --locked ty check
+    uv run --locked python -B scripts/check-time-provider.py
     uv run --locked python -B scripts/test-composition-baseline.py
     uv run --locked python -B scripts/test-chaos-runner.py
     uv run --locked python -B scripts/test-data-grid-environment-checks.py

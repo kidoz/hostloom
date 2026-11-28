@@ -30,7 +30,7 @@ def main() -> None:
     parser.add_argument(
         "--packages", type=Path, help="Existing package directory; omit to build and pack."
     )
-    parser.add_argument("--version", default="0.0.0-composition-check")
+    parser.add_argument("--version", default="1.0.0-composition-check")
     parser.add_argument("--runtime", help="Publish and execute the AOT sample for this local RID.")
     args = parser.parse_args()
     require(

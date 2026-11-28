@@ -7,6 +7,8 @@ namespace HostLoom.Analyzers.Tests;
 
 public sealed class AnalyzerPackageTests
 {
+    private const string TestVersion = "1.0.0-test";
+
     [Fact]
     public async Task Package_loads_without_runtime_assets_or_dependencies()
     {
@@ -45,7 +47,7 @@ public sealed class AnalyzerPackageTests
                             Path.Combine(packageDirectory, "build"),
                             "--output",
                             packageDirectory,
-                            "-p:Version=0.0.0-test",
+                            $"-p:Version={TestVersion}",
                         ]
                     )
                     .ConfigureAwait(true);
@@ -159,17 +161,17 @@ public sealed class AnalyzerPackageTests
                     new XElement(
                         "PackageReference",
                         new XAttribute("Include", "HostLoom"),
-                        new XAttribute("Version", "0.0.0-test")
+                        new XAttribute("Version", TestVersion)
                     ),
                     new XElement(
                         "PackageReference",
                         new XAttribute("Include", "HostLoom.Mapping"),
-                        new XAttribute("Version", "0.0.0-test")
+                        new XAttribute("Version", TestVersion)
                     ),
                     new XElement(
                         "PackageReference",
                         new XAttribute("Include", "HostLoom.Analyzers"),
-                        new XAttribute("Version", "0.0.0-test"),
+                        new XAttribute("Version", TestVersion),
                         new XAttribute("PrivateAssets", "all")
                     )
                 )

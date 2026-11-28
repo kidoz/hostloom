@@ -52,9 +52,8 @@ dotnet_diagnostic.CA1711.severity = none
 # non-nullable ErrorType is null, which nullable reference types are meant to prevent.
 dotnet_diagnostic.CA1032.severity = none
 
-# CA1848: LoggerMessage source generation is a hot-path optimisation. Every log call in this
-# repo is on an exceptional path (consume failure, poison record, commit failure).
-dotnet_diagnostic.CA1848.severity = none
+# Prefer generated messages on frequently repeated paths.
+dotnet_diagnostic.CA1848.severity = suggestion
 
 # CA1040: IRequest<TResponse> is a deliberate marker interface. It is the type-level link
 # between a request and its response, resolved at compile time.
@@ -75,7 +74,7 @@ dotnet_diagnostic.CA1001.severity = suggestion
 # enabled, so guarding every call with IsEnabled would only obscure the API being shown.
 dotnet_diagnostic.CA1873.severity = none
 
-[tests/**.cs]
+[{tests/**,src/HostLoom.Conformance/**}.cs]
 
 # CA1707: Subject_ExpectedBehaviour is the test naming convention in this repository.
 dotnet_diagnostic.CA1707.severity = none

@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
 
       - name: Validate release tag and changelog
         id: release
@@ -37,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${GITHUB_EVENT_NAME}" != "release" ]; then
-            echo "Manual dispatch: skipping tag validation; packages are versioned 0.0.0-manual and never published."
+            echo "Manual dispatch builds verification packages at the compatibility baseline with a -manual suffix."
             echo "publish_nuget=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -67,6 +69,7 @@ jobs:
 
     outputs:
       version: ${{ steps.version.outputs.version }}
+      sdk-version: ${{ steps.version.outputs.sdk-version }}
 
     permissions:
       contents: read
@@ -86,13 +89,14 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
+          dotnet-version: 10.0.x # Supplies the .NET 10 shared runtimes for tools and tests.
           global-json-file: global.json
 
       - name: Restore tools
         run: dotnet tool restore
 
       - name: Restore packages
-        run: dotnet restore HostLoom.slnx
+        run: dotnet restore HostLoom.slnx --locked-mode
 
       - name: Resolve package version from release tag
         id: version
@@ -102,9 +106,11 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="0.0.0-manual"
+            baseline="$(dotnet msbuild src/HostLoom/HostLoom.csproj -nologo -getProperty:PackageValidationBaselineVersion)"
+            version="${baseline}-manual"
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "sdk-version=$(dotnet --version)" >> "${GITHUB_OUTPUT}"
 
       - name: Check formatting
         run: dotnet csharpier check .
@@ -128,12 +134,12 @@ jobs:
 
       - name: Verify Valkey Native AOT
         run: |
-          dotnet publish examples/HostLoom.Examples.ValkeyAot -c Release -r linux-x64 -o artifacts/valkey-aot -p:Version=${{ steps.version.outputs.version }}
+          dotnet publish examples/HostLoom.Examples.ValkeyAot -c Release -r linux-x64 --no-restore -o artifacts/valkey-aot -p:Version=${{ steps.version.outputs.version }}
           artifacts/valkey-aot/HostLoom.Examples.ValkeyAot
 
       - name: Verify logging Native AOT
         run: |
-          dotnet publish examples/HostLoom.Examples.LoggingAot -c Release -r linux-x64 -o artifacts/logging-aot -p:Version=${{ steps.version.outputs.version }}
+          dotnet publish examples/HostLoom.Examples.LoggingAot -c Release -r linux-x64 --no-restore -o artifacts/logging-aot -p:Version=${{ steps.version.outputs.version }}
           artifacts/logging-aot/HostLoom.Examples.LoggingAot
 
       - name: Verify remaining Native AOT samples
@@ -141,7 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           for sample in Caching Mapping Generators Composition; do
-            dotnet publish "examples/HostLoom.Examples.${sample}Aot" -c Release -r linux-x64 -o "artifacts/aot/${sample}" -p:Version=${{ steps.version.outputs.version }}
+            dotnet publish "examples/HostLoom.Examples.${sample}Aot" -c Release -r linux-x64 --no-restore -o "artifacts/aot/${sample}" -p:Version=${{ steps.version.outputs.version }}
             "artifacts/aot/${sample}/HostLoom.Examples.${sample}Aot"
           done
 
@@ -191,6 +197,7 @@ jobs:
           # have been packed. Both directions are checked before the first push, because a push
           # that fails part-way leaves a release published only in part.
           cat > packages.txt <<'LIST'
+          HostLoom.Conformance
           HostLoom.Pipelines
           HostLoom.Logging
           HostLoom
@@ -268,7 +275,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: ${{ needs.build.outputs.sdk-version }}
 
       - name: NuGet login
         id: nuget-login

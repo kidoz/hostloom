@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "hostloom.datagrid": {
+        "type": "Project"
+      },
+      "hostloom.datagrid.runtime": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.DataGrid.Storage": "[1.0.0, )",
+          "HostLoom.DataGrid.Transport": "[1.0.0, )"
+        }
+      },
+      "hostloom.datagrid.storage": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.DataGrid": "[1.0.0, )"
+        }
+      },
+      "hostloom.datagrid.transport": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.DataGrid": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}

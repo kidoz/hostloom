@@ -1,0 +1,72 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.AspNetCore.DataProtection.StackExchangeRedis": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "4qAzAFcZQbKTZiVwecc05ZRDYbEUMqIUrT2GXfdK9sRzZx7nbWpw4VeYSP97eSaWiLuBJ4xsnBItaWb15QCCyw==",
+        "dependencies": {
+          "StackExchange.Redis": "2.7.27"
+        }
+      },
+      "RESPite": {
+        "type": "Transitive",
+        "resolved": "3.4.35",
+        "contentHash": "zTr+o8+ypJW/ywwbCmkP7UQvfacgK0QndLIE5YAay9XGa6mYn7X+fkd9JBle3ADVmwlMjGqCmX/RWi0EBX23yg=="
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "ZlcywyQ7FJmgOV2nctdfOEPGS0kRK8T2CdOoPr6F4HPYpmjSo6GQfj3yTyOzNO6B+2U84/JKSPkJJMWqLmVsMw=="
+      },
+      "hostloom.caching": {
+        "type": "Project"
+      },
+      "hostloom.caching.dependencyinjection": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.Caching": "[1.0.0, )"
+        }
+      },
+      "hostloom.locking": {
+        "type": "Project"
+      },
+      "hostloom.locking.dependencyinjection": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.Locking": "[1.0.0, )"
+        }
+      },
+      "hostloom.ratelimiting": {
+        "type": "Project"
+      },
+      "hostloom.ratelimiting.dependencyinjection": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.RateLimiting": "[1.0.0, )"
+        }
+      },
+      "hostloom.redis": {
+        "type": "Project",
+        "dependencies": {
+          "HostLoom.Caching.DependencyInjection": "[1.0.0, )",
+          "HostLoom.Locking.DependencyInjection": "[1.0.0, )",
+          "HostLoom.RateLimiting.DependencyInjection": "[1.0.0, )",
+          "StackExchange.Redis": "[3.4.35, )"
+        }
+      },
+      "StackExchange.Redis": {
+        "type": "CentralTransitive",
+        "requested": "[3.4.35, )",
+        "resolved": "3.4.35",
+        "contentHash": "xHxw0PcoebCMHfH2IQU/ZhAiu+ZKnXku544lZp0x81asg20rRrz8N6o43VZtbGL9t/OktZ4Pf9PtLxCLoaLHKw==",
+        "dependencies": {
+          "RESPite": "3.4.35",
+          "System.IO.Hashing": "10.0.13"
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,18 @@
 <Project>
+  <!-- Native AOT restores a different compiler package for each publish RID. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <_HostLoomPublishRid Condition="'$(RuntimeIdentifier)' != ''"
+      >$(RuntimeIdentifier)</_HostLoomPublishRid>
+    <_HostLoomPublishRid Condition="'$(_HostLoomPublishRid)' == ''"
+      >$(NETCoreSdkPortableRuntimeIdentifier)</_HostLoomPublishRid>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.$(_HostLoomPublishRid).lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(IsPackable)' != 'false'">
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <!-- Conformance has no published predecessor until its first release. -->
+    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' != 'HostLoom.Conformance'"
+      >0.22.1</PackageValidationBaselineVersion>
+  </PropertyGroup>
   <ItemGroup Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(_HostLoomSourceDirectory)')) and '$(MSBuildProjectName)' != 'HostLoom.Analyzers'">
     <!-- The analyzers use this marker instead of package-name heuristics. Every current and
          future framework project beneath src/ receives it automatically. -->

@@ -26,21 +26,53 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
+          dotnet-version: 10.0.x # Supplies the .NET 10 shared runtimes for tools and tests.
           global-json-file: global.json
       - run: dotnet tool restore
-      - run: dotnet restore HostLoom.slnx
+      - run: dotnet restore HostLoom.Core.slnf --locked-mode
       - run: dotnet csharpier check .
-      - run: dotnet build HostLoom.slnx -c Release --no-restore
+      - run: dotnet build HostLoom.Core.slnf -c Release --no-restore
       - run: docker compose up -d --wait
-      - run: dotnet test --solution HostLoom.slnx -c Release --no-build --no-restore
+      - run: dotnet test --solution HostLoom.Core.slnf -c Release --no-build --no-restore
+      - name: Validate package compatibility
+        run: dotnet pack HostLoom.Core.slnf -c Release --no-build --no-restore -o artifacts/packages
       - name: Execute all Native AOT samples
         shell: bash
         run: |
           set -euo pipefail
           for sample in Caching Logging Mapping Generators Composition Valkey; do
-            dotnet publish "examples/HostLoom.Examples.${sample}Aot" -c Release -r linux-x64 -o "artifacts/aot/${sample}"
+            dotnet publish "examples/HostLoom.Examples.${sample}Aot" -c Release -r linux-x64 --no-restore -o "artifacts/aot/${sample}"
             "artifacts/aot/${sample}/HostLoom.Examples.${sample}Aot"
           done
       - name: Stop owned brokers
         if: always()
         run: docker compose down -v
+
+  experimental:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x # Supplies the .NET 10 shared runtimes for tools and tests.
+          global-json-file: global.json
+      - run: dotnet restore HostLoom.Experimental.slnf --locked-mode
+      - run: dotnet test --solution HostLoom.Experimental.slnf -c Release --no-restore
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.59.0"
+      - run: just python-check
