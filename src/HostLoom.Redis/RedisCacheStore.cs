@@ -1,5 +1,6 @@
 using System.Text;
 using HostLoom.Caching;
+using HostLoom.Internal;
 using HostLoom.Redis.Internal;
 using StackExchange.Redis;
 
@@ -25,56 +26,7 @@ public sealed class RedisCacheStore
     private const int RemoveBatchSize = 500;
     private const string TagSegment = ":cache:tag:";
     private const string DataSegment = ":cache:data:";
-    private const string ReadScript = """
-        local value = redis.call('GET', KEYS[1])
-        if not value then return false end
-        return {value, redis.call('PTTL', KEYS[1])}
-        """;
 
-    private const string RefreshScript = """
-        local remaining = nil
-        if ARGV[4] == '1' then
-            local now = redis.call('TIME')
-            remaining = tonumber(ARGV[3]) - (tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000))
-        end
-        local value = redis.call('GET', KEYS[1])
-        if not value then
-            if remaining ~= nil and remaining <= 0 then return 3 end
-            return 1
-        end
-        if remaining ~= nil and remaining <= 0 then return 3 end
-        if value ~= ARGV[1] then return 2 end
-        local ttl = tonumber(ARGV[2])
-        if remaining ~= nil and remaining < ttl then ttl = remaining end
-        if ttl <= 0 then return 3 end
-        if redis.call('PEXPIRE', KEYS[1], ttl) ~= 1 then return 1 end
-        return 0
-        """;
-
-    private const string TaggedSetIfAbsentScript = """
-        if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
-        for i = 2, #KEYS do
-            local kind = redis.call('TYPE', KEYS[i]).ok
-            if kind ~= 'none' and kind ~= 'set' then
-                return redis.error_reply('WRONGTYPE tag index must be a set')
-            end
-        end
-        for i = 2, #KEYS do
-            redis.call('SADD', KEYS[i], KEYS[1])
-            local ttl = redis.call('PTTL', KEYS[i])
-            if ttl < tonumber(ARGV[2]) then redis.call('PEXPIRE', KEYS[i], ARGV[2]) end
-        end
-        redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-        return 1
-        """;
-
-    private const string RemoveTagMembersScript = """
-        for i = 2, #KEYS do
-            redis.call('UNLINK', KEYS[i])
-            redis.call('SREM', KEYS[1], KEYS[i])
-        end
-        return #KEYS - 1
-        """;
     private readonly RedisConnection _connection;
     private readonly bool _hashTags;
     private readonly bool _ownsConnection;
@@ -121,7 +73,7 @@ public sealed class RedisCacheStore
         try
         {
             var db = await _connection.GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-            var result = await db.ScriptEvaluateAsync(ReadScript, [Key(key)])
+            var result = await db.ScriptEvaluateAsync(CoordinationScripts.CacheRead, [Key(key)])
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
             return Decode(result);
@@ -154,7 +106,11 @@ public sealed class RedisCacheStore
                 absoluteExpiration?.ToUnixTimeMilliseconds() ?? 0,
                 absoluteExpiration is null ? "0" : "1",
             ];
-            var result = await db.ScriptEvaluateAsync(RefreshScript, [Key(key)], arguments)
+            var result = await db.ScriptEvaluateAsync(
+                    CoordinationScripts.CacheRefresh,
+                    [Key(key)],
+                    arguments
+                )
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
             return (long)result switch
@@ -252,9 +208,9 @@ public sealed class RedisCacheStore
             // One atomic invocation preserves losing-writer semantics and cannot be interrupted
             // between the value and its indexes by a disconnect or caller cancellation.
             var result = await db.ScriptEvaluateAsync(
-                    TaggedSetIfAbsentScript,
+                    CoordinationScripts.CacheWrite,
                     keys,
-                    [payload.ToArray(), milliseconds]
+                    [payload.ToArray(), milliseconds, "NX"]
                 )
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -314,7 +270,10 @@ public sealed class RedisCacheStore
             var pending = new Task<RedisResult>[ordered.Length];
             for (var i = 0; i < ordered.Length; i++)
             {
-                pending[i] = batch.ScriptEvaluateAsync(ReadScript, [Key(ordered[i])]);
+                pending[i] = batch.ScriptEvaluateAsync(
+                    CoordinationScripts.CacheRead,
+                    [Key(ordered[i])]
+                );
             }
 
             batch.Execute();
@@ -430,7 +389,7 @@ public sealed class RedisCacheStore
 
                 // Remove only the memberships in this snapshot, atomically with their values.
                 // SREM removes an empty index; a concurrent writer's new members survive.
-                await db.ScriptEvaluateAsync(RemoveTagMembersScript, chunk)
+                await db.ScriptEvaluateAsync(CoordinationScripts.RemoveTagMembers, chunk)
                     .WaitAsync(cancellationToken)
                     .ConfigureAwait(false);
             }

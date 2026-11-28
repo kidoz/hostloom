@@ -1,5 +1,6 @@
 using System.Text;
 using HostLoom.Caching;
+using HostLoom.Internal;
 using HostLoom.Valkey.Internal;
 using ValkeyDotNet;
 
@@ -14,56 +15,11 @@ public sealed class ValkeyCacheStore
         ISlidingExpirationCacheStore,
         ICacheStoreHealthProbe
 {
-    private static readonly ValkeyScript Read = new(
-        """
-        local value = redis.call('GET', KEYS[1])
-        if not value then return false end
-        return {value, redis.call('PTTL', KEYS[1])}
-        """
-    );
-    private static readonly ValkeyScript Refresh = new(
-        """
-        local remaining = nil
-        if ARGV[4] == '1' then
-            local now = redis.call('TIME')
-            remaining = tonumber(ARGV[3]) - (tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000))
-        end
-        local value = redis.call('GET', KEYS[1])
-        if not value then
-            if remaining ~= nil and remaining <= 0 then return 3 end
-            return 1
-        end
-        if remaining ~= nil and remaining <= 0 then return 3 end
-        if value ~= ARGV[1] then return 2 end
-        local ttl = tonumber(ARGV[2])
-        if remaining ~= nil and remaining < ttl then ttl = remaining end
-        if ttl <= 0 then return 3 end
-        if redis.call('PEXPIRE', KEYS[1], ttl) ~= 1 then return 1 end
-        return 0
-        """
-    );
-    private static readonly ValkeyScript Write = new(
-        """
-        if ARGV[3] == 'NX' and redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
-        redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-        for i = 2, #KEYS do
-            redis.call('SADD', KEYS[i], KEYS[1])
-            local ttl = redis.call('PTTL', KEYS[i])
-            if ttl < tonumber(ARGV[2]) then
-                redis.call('PEXPIRE', KEYS[i], ARGV[2])
-            end
-        end
-        return 1
-        """
-    );
+    private static readonly ValkeyScript Read = new(CoordinationScripts.CacheRead);
+    private static readonly ValkeyScript Refresh = new(CoordinationScripts.CacheRefresh);
+    private static readonly ValkeyScript Write = new(CoordinationScripts.CacheWrite);
     private static readonly ValkeyScript RemoveTagMembers = new(
-        """
-        for i = 2, #KEYS do
-            redis.call('UNLINK', KEYS[i])
-            redis.call('SREM', KEYS[1], KEYS[i])
-        end
-        return #KEYS - 1
-        """
+        CoordinationScripts.RemoveTagMembers
     );
     private readonly ValkeyConnection _connection;
 

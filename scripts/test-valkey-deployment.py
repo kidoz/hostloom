@@ -177,7 +177,7 @@ def main() -> None:
     parser.add_argument(
         "--image",
         choices=["valkey/valkey:9.1", "valkey/valkey:8.1", "valkey/valkey:7.2"],
-        default="valkey/valkey:9.1",
+        help="Use a previously pulled alternative image. Defaults to the Compose fixture digest.",
     )
     parser.add_argument(
         "--no-build", action="store_true", help="Use already built Release test binaries."
@@ -190,6 +190,17 @@ def main() -> None:
             ["dotnet", "build", "HostLoom.slnx", "-c", "Release"], cwd=ROOT, check=True, timeout=300
         )
     run(["docker", "info", "--format", "{{.ServerVersion}}"])
+    image = args.image or run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(ROOT / "docker-compose.yml"),
+            "config",
+            "--images",
+            "valkey",
+        ]
+    )
     owner = uuid.uuid4().hex
     container = ""
     with tempfile.TemporaryDirectory(prefix="hostloom-valkey-deployment-") as temporary:
@@ -199,7 +210,7 @@ def main() -> None:
         digest = hashlib.sha256(password.encode()).hexdigest()
         runtime = directory / "runtime"
         # Explicit commands plus key/channel patterns. No administrative commands, no default user.
-        commands = "+hello +ping +select +get +set +exists +pttl +pexpire +sadd +smembers +srem +unlink +del +eval +evalsha +publish +subscribe +unsubscribe"
+        commands = "+hello +ping +select +get +set +exists +type +pttl +pexpire +sadd +smembers +srem +unlink +del +eval +evalsha +publish +subscribe +unsubscribe"
         (runtime / "users.acl").write_text(
             f"user default off\nuser catalog on #{digest} ~deployment-* &deployment-* -@all {commands}\n"
         )
@@ -235,7 +246,7 @@ def main() -> None:
                     f"type=bind,src={runtime},dst=/fixture,readonly",
                     "--tmpfs",
                     "/data:rw,size=16777216",
-                    args.image,
+                    image,
                     "valkey-server",
                     "/fixture/valkey.conf",
                 ]
@@ -273,7 +284,7 @@ def main() -> None:
             fixture.chmod(0o600)
             environment = dict(os.environ, HOSTLOOM_VALKEY_DEPLOYMENT_FIXTURE=str(fixture))
             print(
-                f"Testing {args.image}: TLS-only, restricted ACL, 128 MiB, one CPU, loopback port.",
+                f"Testing {image}: TLS-only, restricted ACL, 128 MiB, one CPU, loopback port.",
                 flush=True,
             )
             run_tests(environment)

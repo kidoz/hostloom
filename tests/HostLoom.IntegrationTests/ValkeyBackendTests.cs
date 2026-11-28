@@ -575,6 +575,57 @@ public sealed class ValkeyBackendTests
         Assert.True(channel.IsSubscribed);
     }
 
+    [Theory(Skip = ValkeyAvailability.Skip, SkipUnless = nameof(Available))]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Invalid_tag_type_leaves_the_value_and_other_indexes_untouched(
+        bool conditional
+    )
+    {
+        var options = ValkeyAvailability.Options();
+        await using var connection = new ValkeyConnection(options);
+        await using var admin = await ValkeyClient.ConnectAsync(options.Connection, Token);
+        var store = new ValkeyCacheStore(connection);
+        var prefix = $"catalog:{Guid.NewGuid():N}:cache:";
+        var data = prefix + "data:item";
+        var tag = prefix + "tag:books";
+        var invalid = prefix + "tag:music";
+        try
+        {
+            await admin.ExecuteAsync(
+                new ValkeyCommand("SET", invalid, "invalid", "PX", 30000),
+                Token
+            );
+            await Assert.ThrowsAsync<CacheStoreException>(async () =>
+            {
+                if (conditional)
+                    await store.SetIfAbsentAsync(
+                        data,
+                        new byte[] { 1 },
+                        TimeSpan.FromMinutes(1),
+                        [tag, invalid],
+                        Token
+                    );
+                else
+                    await store.SetAsync(
+                        data,
+                        new byte[] { 1 },
+                        TimeSpan.FromMinutes(1),
+                        [tag, invalid],
+                        Token
+                    );
+            });
+            Assert.Equal(
+                0,
+                (await admin.ExecuteAsync(new ValkeyCommand("EXISTS", data, tag), Token)).AsInt64()
+            );
+        }
+        finally
+        {
+            await admin.ExecuteAsync(new ValkeyCommand("DEL", data, tag, invalid), Token);
+        }
+    }
+
     [Fact(Skip = ValkeyAvailability.Skip, SkipUnless = nameof(Available))]
     public async Task PipelineServerError_IsReportedAndConnectionRemainsUsable()
     {

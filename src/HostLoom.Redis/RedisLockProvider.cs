@@ -1,3 +1,4 @@
+using HostLoom.Internal;
 using HostLoom.Locking;
 using HostLoom.Redis.Internal;
 using StackExchange.Redis;
@@ -11,22 +12,6 @@ namespace HostLoom.Redis;
 /// </summary>
 public sealed class RedisLockProvider : ILockProvider, ILockProviderHealthProbe, IAsyncDisposable
 {
-    private const string ReleaseScript = """
-        if redis.call('GET', KEYS[1]) == ARGV[1] then
-            return redis.call('DEL', KEYS[1])
-        else
-            return 0
-        end
-        """;
-
-    private const string ExtendScript = """
-        if redis.call('GET', KEYS[1]) == ARGV[1] then
-            return redis.call('PEXPIRE', KEYS[1], ARGV[2])
-        else
-            return 0
-        end
-        """;
-
     private readonly RedisConnection _connection;
     private readonly bool _hashTags;
     private readonly bool _ownsConnection;
@@ -88,7 +73,11 @@ public sealed class RedisLockProvider : ILockProvider, ILockProviderHealthProbe,
         try
         {
             var db = await _connection.GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-            var result = await db.ScriptEvaluateAsync(ReleaseScript, [Key(key)], [owner])
+            var result = await db.ScriptEvaluateAsync(
+                    CoordinationScripts.LockRelease,
+                    [Key(key)],
+                    [owner]
+                )
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
             return (long)result == 1;
@@ -113,7 +102,7 @@ public sealed class RedisLockProvider : ILockProvider, ILockProviderHealthProbe,
         {
             var db = await _connection.GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
             var result = await db.ScriptEvaluateAsync(
-                    ExtendScript,
+                    CoordinationScripts.LockExtend,
                     [Key(key)],
                     [owner, RedisFailures.Milliseconds(lease)]
                 )

@@ -6,6 +6,9 @@
     <PackageTags>hostloom;redis;cache;distributed-cache;distributed-lock;rate-limiting</PackageTags>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HostLoom.Decoder.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Fuzz" />
+    <Compile Include="../Shared/CoordinationScripts.cs" Link="Internal/CoordinationScripts.cs" />
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup>
@@ -15,7 +18,9 @@
     <ProjectReference Include="../HostLoom.RateLimiting.DependencyInjection/HostLoom.RateLimiting.DependencyInjection.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="HostLoom.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Caching.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Messaging.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Coordination.Tests" />
     <InternalsVisibleTo Include="HostLoom.IntegrationTests" />
   </ItemGroup>
 </Project>

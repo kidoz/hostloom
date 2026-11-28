@@ -67,14 +67,14 @@ tests; those tests can be required with `HOSTLOOM_REQUIRE_VALKEY=1`.
 
 
 Tag invalidation uses `SREM` inside its script to remove processed tag members without losing
-concurrent additions. Include `SREM` in restricted cache command ACLs.
+concurrent additions. Include `TYPE` for tag-index validation and `SREM` for removal in restricted cache command ACLs.
 
 ## Validate TLS, ACL and restart recovery
 
 On Linux or macOS, install Docker and OpenSSL, then run:
 
 ```sh
-docker pull valkey/valkey:9.1
+docker compose pull valkey
 just test-valkey-deployment
 ```
 

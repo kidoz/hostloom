@@ -1,3 +1,4 @@
+using HostLoom.Internal;
 using HostLoom.Locking;
 using HostLoom.Valkey.Internal;
 using ValkeyDotNet;
@@ -10,22 +11,8 @@ namespace HostLoom.Valkey;
 /// </summary>
 public sealed class ValkeyLockProvider : ILockProvider, ILockProviderHealthProbe
 {
-    private static readonly ValkeyScript Release = new(
-        """
-        if redis.call('GET', KEYS[1]) == ARGV[1] then
-            return redis.call('DEL', KEYS[1])
-        end
-        return 0
-        """
-    );
-    private static readonly ValkeyScript Extend = new(
-        """
-        if redis.call('GET', KEYS[1]) == ARGV[1] then
-            return redis.call('PEXPIRE', KEYS[1], ARGV[2])
-        end
-        return 0
-        """
-    );
+    private static readonly ValkeyScript Release = new(CoordinationScripts.LockRelease);
+    private static readonly ValkeyScript Extend = new(CoordinationScripts.LockExtend);
     private readonly ValkeyConnection _connection;
 
     /// <summary>Borrows the shared command connection; the caller retains ownership.</summary>
