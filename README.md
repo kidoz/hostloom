@@ -1,7 +1,7 @@
 # HostLoom
 
 [![Language](https://img.shields.io/badge/language-C%23-512BD4)](https://learn.microsoft.com/dotnet/csharp/)
-[![.NET SDK](https://img.shields.io/badge/.NET%20SDK-10.0.400-512BD4)](https://github.com/kidoz/hostloom/blob/main/global.json)
+[![.NET SDK](https://img.shields.io/badge/.NET%20SDK-11.0.100-512BD4)](https://github.com/kidoz/hostloom/blob/main/global.json)
 [![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/kidoz/hostloom/blob/main/LICENSE)
 
 **HostLoom** is a Spring-inspired application framework for
@@ -100,6 +100,7 @@ packages are versioned together:
 | `HostLoom.Diagnostics` | Composition ledger and startup report of registration decisions |
 | `HostLoom.Mapping` | Explicit, compile-time-safe, AOT-friendly object mapping |
 | `HostLoom.Mapping.DependencyInjection` | Scoped mapper dispatch and explicit map registration |
+| `HostLoom.Conformance` | xUnit v3 contract checks for custom stores and transports |
 | `HostLoom.Mapping.Testing` | Container-free mapper composition for tests |
 | `HostLoom.Caching` | Two-tier cache contracts, in-process stores, single-flight, fail-open composition |
 | `HostLoom.Caching.DependencyInjection` | Cache registration, options validation, warmup, health checks, and the `IDistributedCache` adapter |
@@ -1051,8 +1052,7 @@ Assert.True(result.Completed);
 
 ## Requirements
 
-- [.NET SDK 10.0.400](https://dotnet.microsoft.com/download/dotnet/10.0) or
-  later (see [global.json](global.json))
+- [.NET SDK 11.0.100](https://dotnet.microsoft.com/download/dotnet/11.0) builds the repository. The tests and examples target .NET 10 and require the [ASP.NET Core 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 - A RabbitMQ or Kafka broker only when those transports are used;
   `HostLoom.Pipelines` and the in-memory transport have no external
   dependencies
@@ -1060,10 +1060,29 @@ Assert.True(result.Completed);
 ## Build and verify
 
 ```text
-dotnet restore HostLoom.slnx
+dotnet restore HostLoom.slnx --locked-mode
 dotnet build HostLoom.slnx -c Release --no-restore
-dotnet test HostLoom.slnx -c Release --no-restore
+dotnet test --solution HostLoom.slnx -c Release --no-restore
 ```
+
+Unit tests are grouped by package family. Use `dotnet test --solution HostLoom.Core.slnf`
+for the core, analyzer and integration projects, or `dotnet test --solution HostLoom.Experimental.slnf`
+for DataGrid and local actors. `HostLoom.slnx` includes both groups.
+
+After changing a dependency, regenerate the NuGet lock files. The Native AOT samples have one
+lock per publish RID because the native compiler package is platform-specific. On macOS ARM64,
+the following commands update both the Linux x64 CI locks and the local locks, then verify
+the local graph.
+
+```sh
+dotnet restore HostLoom.slnx --force-evaluate -p:NETCoreSdkPortableRuntimeIdentifier=linux-x64
+dotnet restore HostLoom.slnx --force-evaluate
+dotnet restore HostLoom.slnx --locked-mode
+```
+
+Packing validates the public package surface against version 0.22.1. Update
+`PackageValidationBaselineVersion` in `Directory.Build.targets` after each release.
+A new package enters baseline comparison after its first publication.
 
 Formatting is enforced with [CSharpier](https://csharpier.com/), pinned as a
 local tool:
@@ -1180,8 +1199,8 @@ examples/HostLoom.Examples.CachingAot/ Native AOT sample for caching and locking
 examples/HostLoom.Examples.LoggingAot/ self-checking Native AOT sample for logging
 examples/HostLoom.Examples.MappingAot/ self-checking Native AOT sample for object mapping
 examples/HostLoom.Examples.GeneratorsAot/ self-checking Native AOT sample for the generators
-tests/HostLoom.Tests/            pipeline, round-trip, behavior, and fault tests
-tests/HostLoom.Conformance/      backend-neutral cache and lock scenarios shared by the unit and integration suites
+tests/HostLoom.Messaging.Tests/  pipeline, round-trip, behavior, and fault tests
+src/HostLoom.Conformance/        packable store and transport contract suites for xUnit v3
 tests/HostLoom.IntegrationTests/ RabbitMQ, Kafka, and Redis against real servers
 tests/HostLoom.Analyzers.Tests/  compiler-level analyzer tests
 ```
@@ -1200,6 +1219,10 @@ tests/HostLoom.Analyzers.Tests/  compiler-level analyzer tests
 4. Add validation, transactions, persistence conventions, HTTP problem details,
    security, and observability starters.
 5. Add a CLI/template and AOT-safe compile-time registration.
+
+## Security
+
+See the [security policy](SECURITY.md) for supported versions and private reporting.
 
 ## License
 

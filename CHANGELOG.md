@@ -8,6 +8,19 @@ are derived from release tags at publish time.
 
 ## [Unreleased]
 
+- The repository builds with .NET SDK 11.0.100. HostLoom packages continue to target .NET 10 and use C# 14.
+
+- `HostLoom.Conformance` packages xUnit v3 contract checks for inbox, outbox, cache, lock, rate-limit and transport providers. Experimental DataGrid and Actors assemblies carry diagnostic `HLMEXP001` and run in separate test projects.
+- WebSocket gateways default to 10,000 concurrent sessions and 16 per authenticated subject. Each cap accepts null to disable it. Applications can register a periodic credential revalidator.
+- The built-in WebSocket JSON and MessagePack decoders accept stable memory without copying the input. Custom span codecs continue to work.
+- The inbox can defer delivery during store outages. Stores implementing `ILeasedInboxStore` support separate processing leases and completed-delivery retention.
+- WebSocket routes can inherit a default authorization policy. Strict mode requires an effective policy on every route. Startup warns about unrestricted keyed topics.
+- Redis Data Protection validates XML encryption at startup. Outside Development, configure an encryptor or opt in with `allowUnencryptedKeyRing: true`. Hosted applications warm the Redis connection before key-ring use.
+- Redis and Valkey share coordination scripts. An invalid tag index now leaves a tagged Valkey write untouched.
+- Kafka rejects timestamped requests older than five minutes by default. Set `MaxRequestAge = null` for unbounded replay. Broker diagnostics warn about remote RabbitMQ guest accounts and Kafka SASL over plaintext.
+- Unknown request types produce bounded fault diagnostics and rate-limited warnings. Fault envelopes use the configured clock.
+- CI restores locked NuGet dependencies, runs Python checks, and validates packable APIs against release 0.22.1. Broker fixtures use immutable image digests.
+
 ## [0.22.1] - 2026-11-20
 
 The twenty-sixth release of **HostLoom**. It removes the one required argument from
