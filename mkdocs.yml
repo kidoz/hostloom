@@ -65,6 +65,7 @@ nav:
       - Keep serving when the cache backend is down: how-to/cache-and-lock-fail-open.md
       - Run a schedule on every instance or on one: how-to/schedule-on-one-instance.md
       - Run one leader among replicas: how-to/run-one-leader.md
+      - Verify a custom inbox or outbox store: how-to/implement-a-store.md
       - Harden the receive pipeline: how-to/harden-receive-pipeline.md
       - Register pipelines with stages: how-to/register-pipelines.md
       - Test pipelines deterministically: how-to/test-pipelines.md

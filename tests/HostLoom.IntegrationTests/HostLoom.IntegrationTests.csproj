@@ -23,6 +23,6 @@
     <ProjectReference Include="../../src/HostLoom.NodeLeasing/HostLoom.NodeLeasing.csproj" />
     <ProjectReference Include="../../src/HostLoom.Scheduling/HostLoom.Scheduling.csproj" />
     <ProjectReference Include="../../src/HostLoom.Scheduling.Locking/HostLoom.Scheduling.Locking.csproj" />
-    <ProjectReference Include="../HostLoom.Conformance/HostLoom.Conformance.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Conformance/HostLoom.Conformance.csproj" />
   </ItemGroup>
 </Project>
