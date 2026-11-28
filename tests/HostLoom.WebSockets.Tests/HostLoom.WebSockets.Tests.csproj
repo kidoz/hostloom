@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostLoom.Diagnostics/HostLoom.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/HostLoom.AspNetCore.WebSockets.Testing/HostLoom.AspNetCore.WebSockets.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Transport.InMemory/HostLoom.Transport.InMemory.csproj" />
+    <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <None Include="../../src/HostLoom.AspNetCore.WebSockets/protocol/**/*.json" Link="protocol/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

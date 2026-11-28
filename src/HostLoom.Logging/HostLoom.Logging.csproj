@@ -15,7 +15,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="HostLoom.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Logging.Tests" />
+    <InternalsVisibleTo Include="HostLoom.DataGrid.Tests" />
     <InternalsVisibleTo Include="HostLoom.Benchmarks" />
   </ItemGroup>
 </Project>

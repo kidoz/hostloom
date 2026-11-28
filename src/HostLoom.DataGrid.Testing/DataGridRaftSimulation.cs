@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using HostLoom.DataGrid.Consensus;
 
-[assembly: InternalsVisibleTo("HostLoom.Tests")]
+[assembly: InternalsVisibleTo("HostLoom.DataGrid.Tests")]
 
 namespace HostLoom.DataGrid.Testing;
 

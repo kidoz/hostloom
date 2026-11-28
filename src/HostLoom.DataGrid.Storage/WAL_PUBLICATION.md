@@ -94,6 +94,6 @@ CURRENT to discard a vote or acknowledged effect. No production store is migrate
 runner. Native AOT and release upgrade compatibility retain separate qualification gates.
 
 See [the storage README](README.md#reproduce-bounded-disk-exhaustion) for the owned tmpfs runner,
-[frontier tests](../../tests/HostLoom.Tests/DataGridWalFrontierTests.cs),
-[real ENOSPC tests](../../tests/HostLoom.Tests/DataGridDiskFullTests.cs) and
-[member rejoin test](../../tests/HostLoom.Tests/DataGridDiskFullTlsTests.cs).
+[frontier tests](../../tests/HostLoom.DataGrid.Tests/DataGridWalFrontierTests.cs),
+[real ENOSPC tests](../../tests/HostLoom.DataGrid.Tests/DataGridDiskFullTests.cs) and
+[member rejoin test](../../tests/HostLoom.DataGrid.Tests/DataGridDiskFullTlsTests.cs).

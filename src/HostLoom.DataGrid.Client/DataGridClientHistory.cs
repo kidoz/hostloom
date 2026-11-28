@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("HostLoom.Tests")]
+[assembly: InternalsVisibleTo("HostLoom.DataGrid.Tests")]
 
 namespace HostLoom.DataGrid.Client;
 

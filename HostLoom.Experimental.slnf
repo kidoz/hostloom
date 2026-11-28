@@ -1,0 +1,23 @@
+{
+  "solution": {
+    "path": "HostLoom.slnx",
+    "projects": [
+      "benchmarks/HostLoom.Benchmarks/HostLoom.Benchmarks.csproj",
+      "examples/HostLoom.Examples.Actors/HostLoom.Examples.Actors.csproj",
+      "src/HostLoom.Actors.DependencyInjection/HostLoom.Actors.DependencyInjection.csproj",
+      "src/HostLoom.Actors/HostLoom.Actors.csproj",
+      "src/HostLoom.DataGrid.Caching/HostLoom.DataGrid.Caching.csproj",
+      "src/HostLoom.DataGrid.Client/HostLoom.DataGrid.Client.csproj",
+      "src/HostLoom.DataGrid.Runtime/HostLoom.DataGrid.Runtime.csproj",
+      "src/HostLoom.DataGrid.Storage/HostLoom.DataGrid.Storage.csproj",
+      "src/HostLoom.DataGrid.Testing/HostLoom.DataGrid.Testing.csproj",
+      "src/HostLoom.DataGrid.Transport/HostLoom.DataGrid.Transport.csproj",
+      "src/HostLoom.DataGrid/HostLoom.DataGrid.csproj",
+      "tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj",
+      "tests/HostLoom.DataGrid.ProcessProbe/HostLoom.DataGrid.ProcessProbe.csproj",
+      "tests/HostLoom.DataGrid.StorageProbe/HostLoom.DataGrid.StorageProbe.csproj",
+      "tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj",
+      "tests/HostLoom.Fuzz/HostLoom.Fuzz.csproj"
+    ]
+  }
+}

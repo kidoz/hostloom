@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <PackageReference Include="CsCheck" />
+    <Compile Include="../HostLoom.Fuzz/GridRoundTrips.cs" Link="GridRoundTrips.cs" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid/HostLoom.DataGrid.csproj" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid.Caching/HostLoom.DataGrid.Caching.csproj" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid.Client/HostLoom.DataGrid.Client.csproj" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid.Runtime/HostLoom.DataGrid.Runtime.csproj" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid.Storage/HostLoom.DataGrid.Storage.csproj" />
+    <ProjectReference Include="../../src/HostLoom.DataGrid.Testing/HostLoom.DataGrid.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Conformance/HostLoom.Conformance.csproj" />
+    <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <ProjectReference Include="../HostLoom.DataGrid.ProcessProbe/HostLoom.DataGrid.ProcessProbe.csproj" />
+    <ProjectReference Include="../HostLoom.DataGrid.StorageProbe/HostLoom.DataGrid.StorageProbe.csproj" />
+    <Compile Include="../HostLoom.DataGrid.ProcessProbe/ProbeConfiguration.cs" Link="DataGrid/ProbeConfiguration.cs" />
+    <ProjectReference Include="../../src/HostLoom/HostLoom.csproj" />
+    <ProjectReference Include="../../src/HostLoom.AspNetCore.WebSockets/HostLoom.AspNetCore.WebSockets.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Caching/HostLoom.Caching.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Leadership/HostLoom.Leadership.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Locking/HostLoom.Locking.csproj" />
+    <ProjectReference Include="../../src/HostLoom.NodeLeasing/HostLoom.NodeLeasing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Pipelines/HostLoom.Pipelines.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Pipelines.DependencyInjection/HostLoom.Pipelines.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.RateLimiting/HostLoom.RateLimiting.csproj" />
+    <ProjectReference Include="../../src/HostLoom.RateLimiting.HttpClient/HostLoom.RateLimiting.HttpClient.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Scheduling/HostLoom.Scheduling.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Transport.RabbitMq/HostLoom.Transport.RabbitMq.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Logging/HostLoom.Logging.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);HLMEXP001</NoWarn>
+  </PropertyGroup>
+</Project>

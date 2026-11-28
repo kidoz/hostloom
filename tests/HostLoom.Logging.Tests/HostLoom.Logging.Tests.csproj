@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostLoom.Logging/HostLoom.Logging.csproj" />
+    <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <ProjectReference Include="../HostLoom.Logging.ExitProbe/HostLoom.Logging.ExitProbe.csproj" />
+  </ItemGroup>
+</Project>

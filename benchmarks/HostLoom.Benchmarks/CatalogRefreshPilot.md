@@ -71,8 +71,8 @@ Run the example, its regression tests and the timing comparison from the reposit
 
 ```sh
 dotnet run -c Release --project examples/HostLoom.Examples.Actors -- --refresh
-dotnet test --project tests/HostLoom.Tests/HostLoom.Tests.csproj -c Release -- --filter-class '*CatalogRefreshTests'
+dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj -c Release -- --filter-class '*CatalogRefreshTests'
 dotnet run -c Release --project benchmarks/HostLoom.Benchmarks -- --catalog-refresh
 ```
 
-[Application worker and client](../../examples/HostLoom.Examples.Actors/RegionalCatalog.cs) · [Runnable example](../../examples/HostLoom.Examples.Actors/CatalogRefreshExample.cs) · [Comparison harness](CatalogRefreshPilot.cs) · [Regression tests](../../tests/HostLoom.Tests/CatalogRefreshTests.cs)
+[Application worker and client](../../examples/HostLoom.Examples.Actors/RegionalCatalog.cs) · [Runnable example](../../examples/HostLoom.Examples.Actors/CatalogRefreshExample.cs) · [Comparison harness](CatalogRefreshPilot.cs) · [Regression tests](../../tests/HostLoom.Actors.Tests/CatalogRefreshTests.cs)

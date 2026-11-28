@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostLoom.Locking.DependencyInjection/HostLoom.Locking.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Locking.Pipelines/HostLoom.Locking.Pipelines.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Locking.Testing/HostLoom.Locking.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Leadership.DependencyInjection/HostLoom.Leadership.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Leadership.Testing/HostLoom.Leadership.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.NodeLeasing.DependencyInjection/HostLoom.NodeLeasing.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.NodeLeasing.Testing/HostLoom.NodeLeasing.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.RateLimiting.DependencyInjection/HostLoom.RateLimiting.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.RateLimiting.HttpClient/HostLoom.RateLimiting.HttpClient.csproj" />
+    <ProjectReference Include="../../src/HostLoom.AspNetCore.RateLimiting/HostLoom.AspNetCore.RateLimiting.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Scheduling.DependencyInjection/HostLoom.Scheduling.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Scheduling.Leadership/HostLoom.Scheduling.Leadership.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Scheduling.Locking/HostLoom.Scheduling.Locking.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Scheduling.Testing/HostLoom.Scheduling.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Redis/HostLoom.Redis.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Valkey/HostLoom.Valkey.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Conformance/HostLoom.Conformance.csproj" />
+    <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Pipelines.DependencyInjection/HostLoom.Pipelines.DependencyInjection.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+  </ItemGroup>
+</Project>

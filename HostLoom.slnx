@@ -40,6 +40,7 @@
     <Project Path="src/HostLoom.Composition.Generators/HostLoom.Composition.Generators.csproj" />
     <Project Path="src/HostLoom.Composition.Testing/HostLoom.Composition.Testing.csproj" />
     <Project Path="src/HostLoom.Composition/HostLoom.Composition.csproj" />
+    <Project Path="src/HostLoom.Conformance/HostLoom.Conformance.csproj" />
     <Project Path="src/HostLoom.Diagnostics/HostLoom.Diagnostics.csproj" />
     <Project Path="src/HostLoom.Generators/HostLoom.Generators.csproj" />
     <Project Path="src/HostLoom.Generators.Testing/HostLoom.Generators.Testing.csproj" />
@@ -76,12 +77,21 @@
     <Project Path="src/HostLoom.Transport.RabbitMq/HostLoom.Transport.RabbitMq.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/HostLoom.Fuzz/HostLoom.Fuzz.csproj" />
+    <Project Path="tests/HostLoom.Decoder.Tests/HostLoom.Decoder.Tests.csproj" />
     <Project Path="tests/HostLoom.DataGrid.ProcessProbe/HostLoom.DataGrid.ProcessProbe.csproj" />
     <Project Path="tests/HostLoom.DataGrid.StorageProbe/HostLoom.DataGrid.StorageProbe.csproj" />
     <Project Path="tests/HostLoom.Analyzers.Tests/HostLoom.Analyzers.Tests.csproj" />
-    <Project Path="tests/HostLoom.Conformance/HostLoom.Conformance.csproj" />
     <Project Path="tests/HostLoom.IntegrationTests/HostLoom.IntegrationTests.csproj" />
     <Project Path="tests/HostLoom.Logging.ExitProbe/HostLoom.Logging.ExitProbe.csproj" />
-    <Project Path="tests/HostLoom.Tests/HostLoom.Tests.csproj" />
+    <Project Path="tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj" />
+    <Project Path="tests/HostLoom.Caching.Tests/HostLoom.Caching.Tests.csproj" />
+    <Project Path="tests/HostLoom.Composition.Tests/HostLoom.Composition.Tests.csproj" />
+    <Project Path="tests/HostLoom.Coordination.Tests/HostLoom.Coordination.Tests.csproj" />
+    <Project Path="tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj" />
+    <Project Path="tests/HostLoom.Logging.Tests/HostLoom.Logging.Tests.csproj" />
+    <Project Path="tests/HostLoom.Messaging.Tests/HostLoom.Messaging.Tests.csproj" />
+    <Project Path="tests/HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <Project Path="tests/HostLoom.WebSockets.Tests/HostLoom.WebSockets.Tests.csproj" />
   </Folder>
 </Solution>

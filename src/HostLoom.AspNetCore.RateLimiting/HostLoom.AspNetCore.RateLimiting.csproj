@@ -6,7 +6,7 @@
     <PackageTags>hostloom;aspnetcore;rate-limiting;http</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="HostLoom.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Coordination.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../HostLoom.RateLimiting.DependencyInjection/HostLoom.RateLimiting.DependencyInjection.csproj" />
     <None Include="README.md" Pack="true" PackagePath="/" />

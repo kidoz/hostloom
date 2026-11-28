@@ -12,7 +12,7 @@ Run the owning opt-in tests on Linux from the repository root:
 
 ```sh
 HOSTLOOM_DATA_GRID_PROCESSES=1 dotnet test \
-  --project tests/HostLoom.Tests/HostLoom.Tests.csproj --configuration Release \
+  --project tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj --configuration Release \
   -- --filter-class '*DataGridProcessTests'
 ```
 

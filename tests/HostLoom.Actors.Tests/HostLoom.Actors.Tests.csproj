@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostLoom.Actors.DependencyInjection/HostLoom.Actors.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Conformance/HostLoom.Conformance.csproj" />
+    <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <Compile Include="../../benchmarks/HostLoom.Benchmarks/CatalogRefreshWorkers.cs" Link="Examples/CatalogRefreshWorkers.cs" />
+    <Compile Include="../../examples/HostLoom.Examples.Actors/RegionalCatalog*.cs" Link="Examples/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);HLMEXP001</NoWarn>
+  </PropertyGroup>
+</Project>

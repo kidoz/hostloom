@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../UnitTests.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostLoom.Composition.Testing/HostLoom.Composition.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Composition/HostLoom.Composition.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Diagnostics/HostLoom.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Mapping.DependencyInjection/HostLoom.Mapping.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Mapping.Testing/HostLoom.Mapping.Testing.csproj" />
+    <ProjectReference Include="../../src/HostLoom.Generators.Testing/HostLoom.Generators.Testing.csproj" />
+    <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
+    <Compile Include="../../examples/HostLoom.Examples.CompositionDiagnostics/ApplicationCompositionLedger.cs" Link="Examples/ApplicationCompositionLedger.cs" />
+  </ItemGroup>
+</Project>
