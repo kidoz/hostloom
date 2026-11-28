@@ -7,8 +7,8 @@ execution evidence, not performance acceptance or production qualification.
 
 ## Before running
 
-Use the repository's locked Python environment, Docker with native ARM64 Linux, the pinned SDK
-image and a restored local NuGet cache described in the environment profile. Each execution
+Use the repository's locked Python environment, Docker with native ARM64 Linux, and a restored
+local NuGet cache. The runner builds the toolchain described in the environment profile. Each execution
 creates a new isolated container with two CPU quota, two GiB memory/no swap, no external network
 and separate member directories. Build servers are shut down before starting the load driver.
 The source snapshot and artifacts are private local files.

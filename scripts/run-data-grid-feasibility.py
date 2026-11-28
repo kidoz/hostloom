@@ -345,12 +345,12 @@ def main() -> int:
     )
     # Same copied source/build, containment and ownership checks as the qualified environment.
     command = (
-        ENV.COMMAND[: ENV.COMMAND.index("dotnet tests/HostLoom.Tests/bin/")]
+        ENV.COMMAND[: ENV.COMMAND.index("dotnet tests/HostLoom.DataGrid.Tests/bin/")]
         + r"""
 dotnet build-server shutdown
 mkdir /work/feasibility
 printf %s "$HOSTLOOM_GRID_FEASIBILITY_OWNER" > /work/FEASIBILITY_OWNER
-__DRIVER_GC__dotnet tests/HostLoom.Tests/bin/Release/net10.0/HostLoom.Tests.dll -class '*DataGridFeasibilityTests' -showLiveOutput -xml /work/tests.xml
+__DRIVER_GC__dotnet tests/HostLoom.DataGrid.Tests/bin/Release/net10.0/HostLoom.DataGrid.Tests.dll -class '*DataGridFeasibilityTests' -showLiveOutput -xml /work/tests.xml
 """
     ).replace("__DRIVER_GC__", "DOTNET_GCHeapHardLimit=C000000 " if args.bounded_memory else "")
     signal.signal(signal.SIGTERM, ENV.terminate)

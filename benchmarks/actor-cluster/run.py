@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any
 
 PROJECT = Path(__file__).resolve().parent
-IMAGE = "mcr.microsoft.com/dotnet/sdk:10.0.403"
+IMAGE = "mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21"
 STORE = "redis:7.4"
 
 
 def command(*args: str, timeout: int = 30, check: bool = True) -> str:
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=PROJECT)
     if check and result.returncode:
         raise RuntimeError(f"{args}: {result.stderr or result.stdout}")
     return result.stdout.strip()
@@ -103,6 +103,7 @@ class Trial:
                 IMAGE,
                 "sleep",
                 "infinity",
+                timeout=300,
             )
             cleanup.callback(command, "docker", "rm", "-fv", name)
             command("docker", "network", "connect", self.name("peer"), name)

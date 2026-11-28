@@ -20,7 +20,7 @@ from types import FrameType
 from typing import Any, NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e"
+TOOLCHAIN = ROOT / "scripts/data-grid-toolchain"
 LABEL = "hostloom.grid.environment.owner"
 REQUIRED = {
     "DataGridProcessTests",
@@ -100,14 +100,14 @@ def validate_matrix(xml: str, exit_code: int) -> dict[str, Any]:
     return {**expected, "classes": classes, "explicit_exclusions": skips}
 
 
-def inspect_owned(container: str, owner: str, cache: Path) -> None:
+def inspect_owned(container: str, owner: str, cache: Path, image: str) -> None:
     data = json.loads(run(["docker", "inspect", container]))[0]
     mounts = {mount["Destination"]: mount for mount in data["Mounts"]}
     if (
         data["Id"] != container
         or data["Name"] != "/hostloom-grid-environment-" + owner
         or data["Config"]["Labels"].get(LABEL) != owner
-        or data["Config"]["Image"] != IMAGE
+        or data["Config"]["Image"] != image
         or data["HostConfig"]["NetworkMode"] != "none"
         or data["HostConfig"]["Privileged"]
         or data["HostConfig"]["CapDrop"] != ["ALL"]
@@ -129,13 +129,13 @@ umask 077
 [[ -f /.dockerenv && "$(uname -m)" == aarch64 ]]
 source /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]]
-[[ "$(dotnet --version)" == 10.0.403 ]]
+[[ "$(dotnet --version)" == 11.0.100 ]]
 [[ "$(stat -f -c %T /tmp)" == overlayfs ]]
 [[ "$(df -B1 --output=avail /tmp | tail -1)" -gt 2147483648 ]]
 [[ "$(cat /sys/fs/cgroup/memory.max)" == 2147483648 ]]
 [[ "$(cat /sys/fs/cgroup/cpu.max)" == '200000 100000' ]]
 {
-    printf 'profile=local-linux-arm64-overlayfs-v1\n'
+    printf 'profile=local-linux-arm64-overlayfs-v2\n'
     cat /etc/os-release
     uname -srvm
     dotnet --info
@@ -150,12 +150,14 @@ cd /work
 printf '%s  source.tar\n' "$HOSTLOOM_GRID_SOURCE_SHA256" | sha256sum -c -
 tar --no-same-owner -xf source.tar
 rm source.tar
+# Read the repository SDK selection from the extracted snapshot before building.
+[[ "$(dotnet --version)" == 11.0.100 ]]
 # These opt-ins are set by this owned runner, never inherited from the invoking shell.
 [[ "$HOSTLOOM_DATA_GRID_PROCESSES" == 1 ]]
 [[ -z "${HOSTLOOM_DATA_GRID_DISK_FULL:-}" && -z "${HOSTLOOM_DATA_GRID_SESSION_PRESSURE:-}" ]]
-dotnet restore tests/HostLoom.Tests/HostLoom.Tests.csproj --packages /work/.packages --source /cache -m:1
-dotnet build tests/HostLoom.Tests/HostLoom.Tests.csproj -c Release --no-restore -m:1
-dotnet tests/HostLoom.Tests/bin/Release/net10.0/HostLoom.Tests.dll -class '*DataGrid*' -showLiveOutput -xml /work/tests.xml
+dotnet restore tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj --packages /work/.packages --source /cache -m:1
+dotnet build tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj -c Release --no-restore -m:1
+dotnet tests/HostLoom.DataGrid.Tests/bin/Release/net10.0/HostLoom.DataGrid.Tests.dll -class '*DataGrid*' -showLiveOutput -xml /work/tests.xml
 """
 
 
@@ -170,9 +172,8 @@ def execute_owned(
     owner = uuid.uuid4().hex
     report: dict[str, Any] = {
         "schema_version": 1,
-        "profile": "local-linux-arm64-overlayfs-v1",
+        "profile": "local-linux-arm64-overlayfs-v2",
         "scope": "synthetic local-process qualification; one shared host/VM/container",
-        "image": IMAGE,
         "owner": owner,
         "status": "failed",
         "cleanup": False,
@@ -223,10 +224,6 @@ def execute_owned(
             str(ROOT),
             "src",
             "tests",
-            "benchmarks/HostLoom.Benchmarks/CatalogRefreshWorkers.cs",
-            "examples/HostLoom.Examples.Actors/RegionalCatalog.cs",
-            "examples/HostLoom.Examples.Actors/RegionalCatalogOwner.cs",
-            "examples/HostLoom.Examples.CompositionDiagnostics/ApplicationCompositionLedger.cs",
             "global.json",
             "Directory.Build.props",
             "Directory.Build.targets",
@@ -241,6 +238,23 @@ def execute_owned(
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         report["source_archive_sha256"] = digest
         report["runner_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        image = run(
+            [
+                "docker",
+                "build",
+                "--quiet",
+                "--platform",
+                "linux/arm64",
+                "--network",
+                "none",
+                str(TOOLCHAIN),
+            ],
+            timeout=600,
+        )
+        report["image"] = image
+        report["toolchain_recipe_sha256"] = hashlib.sha256(
+            (TOOLCHAIN / "Dockerfile").read_bytes()
+        ).hexdigest()
         container = run(
             [
                 "docker",
@@ -271,13 +285,13 @@ def execute_owned(
                 "DOTNET_CLI_TELEMETRY_OPTOUT=1",
                 "--env",
                 "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1",
-                IMAGE,
+                image,
                 "sleep",
                 "infinity",
             ]
         )
         report["container"] = container
-        inspect_owned(container, owner, cache)
+        inspect_owned(container, owner, cache, image)
         print(f"Owned container: {container}; reports: {report_dir}", flush=True)
         run(["docker", "start", container])
         run(["docker", "exec", container, "mkdir", "/work"])

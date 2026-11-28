@@ -8,7 +8,7 @@
 #   docker compose down -v
 services:
   rabbitmq:
-    image: rabbitmq:4-management
+    image: rabbitmq:4-management@sha256:1c70aa901955dff9c3c86975cf77a9498a6e3448336a2e049dde888b44f9b977
     container_name: hostloom-rabbitmq
     ports:
       - "127.0.0.1:5672:5672"
@@ -23,7 +23,7 @@ services:
       start_period: 20s
 
   kafka:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:3.9.0@sha256:fbc7d7c428e3755cf36518d4976596002477e4c052d1f80b5b9eafd06d0fff2f
     container_name: hostloom-kafka
     ports:
       - "127.0.0.1:9092:9092"
@@ -58,7 +58,7 @@ services:
       start_period: 20s
 
   redis:
-    image: redis:7.4
+    image: redis:7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     container_name: hostloom-redis
     ports:
       - "127.0.0.1:6379:6379"
@@ -72,7 +72,7 @@ services:
       start_period: 2s
 
   valkey:
-    image: valkey/valkey:9.1
+    image: valkey/valkey:9.1@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e
     ports:
       - "127.0.0.1:16379:6379"
     command: ["valkey-server", "--save", "", "--appendonly", "no"]

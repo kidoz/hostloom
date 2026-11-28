@@ -9,16 +9,20 @@ profile, not approval to deploy production data or a supported production instal
 
 | Property | Selection and boundary |
 | --- | --- |
-| Profile ID | `local-linux-arm64-overlayfs-v1` |
+| Profile ID | `local-linux-arm64-overlayfs-v2` |
 | OS / RID | Ubuntu 24.04, `linux-arm64`; the recorded run identifies the patch/kernel |
-| Build image | `mcr.microsoft.com/dotnet/sdk@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e` |
-| SDK / runtime | SDK 10.0.403, .NET 10.0.14 in that image; project targets .NET 10 / C# 14 |
+| Build image | Local image built from the [digest-pinned toolchain recipe](../../scripts/data-grid-toolchain/Dockerfile). The report records the resulting image ID and recipe hash. |
+| SDK / runtime | SDK 11.0.100 with .NET and ASP.NET Core 10.0.15 for the net10.0 tests and process probes |
 | Engine | Native ARM64 Linux Docker engine with overlayfs and cgroup v2; Docker Desktop's shared Linux VM is allowed and recorded |
 | Filesystem | Container overlayfs at `/tmp` and `/work`; private per-member directories, one exclusive owner each |
 | Topology | Static three voters, majority two; one shared container/VM/host and loopback network |
 | Fixture controls | Two-CPU quota with shared scheduling, two GiB memory/no swap, no external container network or published ports, all capabilities dropped |
 | Time bound | Fifteen-minute container command timeout, bounded test deadlines and owned-container cleanup |
 | Data and keys | Synthetic catalog bytes and generated test PKI only; no application data, operator credentials or shared services |
+
+Historical reports identifying `local-linux-arm64-overlayfs-v1` used SDK 10.0.403 and .NET
+10.0.14 in `mcr.microsoft.com/dotnet/sdk@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e`.
+The v2 runner uses the repository's SDK pin and retains the Ubuntu 24.04 userspace.
 
 These fixture controls are reproducibility/blast-radius limits. They are not service capacity,
 latency, availability, memory or recovery-time targets. Numerical acceptance targets remain unset.
@@ -87,7 +91,8 @@ just test-data-grid-environment
 ```
 
 Python tooling uses the repository's locked environment. The runner requires Docker, `dotnet`,
-`tar` and the pinned ARM64 image (Docker may fetch it before the isolated container starts).
+`tar` and access to the two pinned Microsoft base images on the first build. Docker assembles the
+side-by-side toolchain before the isolated test container starts.
 `--report-dir /path/to/new-directory` selects a new private artifact directory; an existing
 directory is refused. No target host, endpoint, user command or existing container is accepted.
 

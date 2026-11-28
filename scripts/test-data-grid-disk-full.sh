@@ -2,7 +2,7 @@
 # Real ENOSPC stays inside three owned 32-MiB tmpfs mounts; source and NuGet cache are read-only.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-image='mcr.microsoft.com/dotnet/sdk@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e'
+image="$(docker build --quiet --platform linux/arm64 --network none "$repo/scripts/data-grid-toolchain")"
 cache="$(dotnet nuget locals global-packages --list | sed 's/^global-packages: //')"
 [[ -d "$cache" ]] || { printf '%s\n' 'NuGet cache missing; restore the solution first.' >&2; exit 1; }
 owner="$(uuidgen | tr '[:upper:]' '[:lower:]' | tr -d '-')"
@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-container_id="$(docker create --name "hostloom-grid-diskfull-$owner" --label "hostloom.diskfull.owner=$owner" \
+container_id="$(docker create --platform linux/arm64 --name "hostloom-grid-diskfull-$owner" --label "hostloom.diskfull.owner=$owner" \
     --cap-drop ALL --security-opt no-new-privileges --memory 2g --memory-swap 2g --cpus 2 --network none \
     --mount "type=bind,source=$repo,target=/source,readonly" \
     --mount "type=bind,source=$cache,target=/cache,readonly" \
@@ -30,22 +30,20 @@ docker start "$container_id" >/dev/null
 docker exec "$container_id" timeout --kill-after=15s 900s bash -euo pipefail -c '
     mkdir /work
     tar -C /source --exclude=bin --exclude=obj --exclude=TestResults --exclude=__pycache__ -cf - \
-        src tests benchmarks/HostLoom.Benchmarks/CatalogRefreshWorkers.cs \
-        examples/HostLoom.Examples.Actors/RegionalCatalog.cs \
-        examples/HostLoom.Examples.Actors/RegionalCatalogOwner.cs \
-        examples/HostLoom.Examples.CompositionDiagnostics/ApplicationCompositionLedger.cs \
+        src tests \
         global.json Directory.Build.props Directory.Build.targets Directory.Packages.props .editorconfig HostLoom.slnx \
         | tar -C /work -xf -
     cd /work
+    [[ "$(dotnet --version)" == 11.0.100 ]]
     for member in 0 1 2; do printf %s "$HOSTLOOM_DATA_GRID_DISK_FULL_OWNER" > "/hostloom-grid-enospc-$member/OWNER"; done
     dotnet --info
     uname -a
     df -T /hostloom-grid-enospc-{0,1,2}
-    dotnet restore tests/HostLoom.Tests/HostLoom.Tests.csproj --packages /work/.packages --source /cache -m:1
-    dotnet build tests/HostLoom.Tests/HostLoom.Tests.csproj -c Release --no-restore -m:1
+    dotnet restore tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj --packages /work/.packages --source /cache -m:1
+    dotnet build tests/HostLoom.DataGrid.Tests/HostLoom.DataGrid.Tests.csproj -c Release --no-restore -m:1
     filter="*DataGridDiskFull*"
     if [[ "$HOSTLOOM_DATA_GRID_FULL_TESTS" == 1 ]]; then filter="*DataGrid*"; fi
-    dotnet tests/HostLoom.Tests/bin/Release/net10.0/HostLoom.Tests.dll -class "$filter" -showLiveOutput
+    dotnet tests/HostLoom.DataGrid.Tests/bin/Release/net10.0/HostLoom.DataGrid.Tests.dll -class "$filter" -showLiveOutput
     for member in 0 1 2; do
         [[ "$(cat "/hostloom-grid-enospc-$member/OWNER")" == "$HOSTLOOM_DATA_GRID_DISK_FULL_OWNER" ]]
         [[ "$(find "/hostloom-grid-enospc-$member" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]]

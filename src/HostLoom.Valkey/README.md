@@ -213,7 +213,7 @@ persistence. TLS/ACL and restart coverage is provided separately below.
 
 `just test-valkey-deployment` builds Release and runs seven opt-in deployment cases against its own
 TLS-only container. Docker and OpenSSL are required on Linux or macOS; first cache the image with
-`docker pull valkey/valkey:9.1`. Use `uv run --locked python scripts/test-valkey-deployment.py
+`docker compose pull valkey`. Use `uv run --locked python scripts/test-valkey-deployment.py
 --no-build --image valkey/valkey:8.1` to test another cached image (`7.2` is also accepted).
 
 The temporary certificate authority is trusted only by the test clients. Certificate name and

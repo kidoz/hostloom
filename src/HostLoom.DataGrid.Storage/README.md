@@ -133,8 +133,9 @@ These implementation ceilings are not process-memory, performance or recovery-ti
 ## Reproduce bounded disk exhaustion
 
 Run `bash scripts/test-data-grid-disk-full.sh` from the repository root after restoring the solution.
-It requires Docker, the local .NET SDK/NuGet cache and `uuidgen`. The runner uses a pinned Linux ARM64
-SDK image, read-only source/cache mounts, a private build copy, a two-GiB container memory limit
+It requires Docker, the local .NET SDK/NuGet cache and `uuidgen`. The runner builds the same
+[Linux ARM64 toolchain](../HostLoom.DataGrid.Runtime/ENVIRONMENT.md) as the environment qualification.
+It uses read-only source/cache mounts, a private build copy, a two-GiB container memory limit
 and three private 32-MiB tmpfs mounts. It fills only a random owned directory on those mounts,
 checks owner markers and mount type/capacity, and removes its exact container on exit. It has a
 fifteen-minute overall timeout; each fill has a five-second/32-MiB bound. It does not select an

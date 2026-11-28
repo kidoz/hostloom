@@ -19,12 +19,11 @@ SPEC.loader.exec_module(MODULE)
 
 
 class Runner(Protocol):
-    IMAGE: str
     LABEL: str
     REQUIRED: set[str]
 
     def validate_matrix(self, xml: str, exit_code: int) -> dict[str, Any]: ...
-    def inspect_owned(self, container: str, owner: str, cache: Path) -> None: ...
+    def inspect_owned(self, container: str, owner: str, cache: Path, image: str) -> None: ...
 
 
 RUNNER = cast(Runner, MODULE)
@@ -150,7 +149,7 @@ class GridEnvironmentOwnershipTests(unittest.TestCase):
         original: dict[str, Any] = {
             "Id": "owned-id",
             "Name": "/hostloom-grid-environment-owned",
-            "Config": {"Labels": {RUNNER.LABEL: "owned"}, "Image": RUNNER.IMAGE},
+            "Config": {"Labels": {RUNNER.LABEL: "owned"}, "Image": "built-image-id"},
             "HostConfig": {
                 "NetworkMode": "none",
                 "Privileged": False,
@@ -164,7 +163,7 @@ class GridEnvironmentOwnershipTests(unittest.TestCase):
             "Mounts": [{"Destination": "/cache", "Source": str(cache), "RW": False}],
         }
         with patch.object(MODULE, "run", return_value=json.dumps([original])):
-            RUNNER.inspect_owned("owned-id", "owned", cache)
+            RUNNER.inspect_owned("owned-id", "owned", cache, "built-image-id")
         for section, key, value in [
             ("Config", "Labels", {RUNNER.LABEL: "foreign"}),
             ("Config", "Image", "unselected-image"),
@@ -183,14 +182,14 @@ class GridEnvironmentOwnershipTests(unittest.TestCase):
                 patch.object(MODULE, "run", return_value=json.dumps([changed])),
                 self.assertRaises(RuntimeError),
             ):
-                RUNNER.inspect_owned("owned-id", "owned", cache)
+                RUNNER.inspect_owned("owned-id", "owned", cache, "built-image-id")
         changed = json.loads(json.dumps(original))
         changed["Mounts"][0]["RW"] = True
         with (
             patch.object(MODULE, "run", return_value=json.dumps([changed])),
             self.assertRaises(RuntimeError),
         ):
-            RUNNER.inspect_owned("owned-id", "owned", cache)
+            RUNNER.inspect_owned("owned-id", "owned", cache, "built-image-id")
 
 
 if __name__ == "__main__":
