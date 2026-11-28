@@ -2,6 +2,9 @@
 
 Use an actor when several callers need to update the same process-local state across asynchronous calls. One actor executes one message at a time, including across awaits. The actor kernel and its generic host adapter are experimental, non-packable .NET 10 projects.
 
+A project that uses these experimental assemblies opts in to compiler diagnostic `HLMEXP001`.
+The repository's experimental examples and tests scope this opt-in to their own project.
+
 ```csharp
 await using var system = new ActorSystem(
     maxActors: 8, mailboxCapacity: 64, shutdownGracePeriod: TimeSpan.FromSeconds(2));
@@ -43,13 +46,13 @@ The runnable catalog example submits an observation, queries the resulting state
 
 For a worker that holds state across I/O, run `dotnet run -c Release --project examples/HostLoom.Examples.Actors -- --refresh`. This example loads a versioned catalog file, shares overlapping refresh attempts and preserves the last published snapshot when a newer file is unavailable. [Regional catalog worker](../../examples/HostLoom.Examples.Actors/RegionalCatalog.cs) · [Semaphore comparison and timeout checks](../../benchmarks/HostLoom.Benchmarks/CatalogRefreshPilot.md)
 
-The catalog client returns `Overloaded` when a new read or refresh finds a full mailbox and `Unavailable` when admission has closed. Both replies carry an empty snapshot reference and the refused request never enters the handler. A refresh for a version already in flight shares the admitted attempt. A source read failure returns `SourceUnavailable` with the last published snapshot. Caller timeouts still leave the outcome of admitted work uncertain. [Catalog client and overload tests](../../tests/HostLoom.Tests/CatalogRefreshTests.cs)
+The catalog client returns `Overloaded` when a new read or refresh finds a full mailbox and `Unavailable` when admission has closed. Both replies carry an empty snapshot reference and the refused request never enters the handler. A refresh for a version already in flight shares the admitted attempt. A source read failure returns `SourceUnavailable` with the last published snapshot. Caller timeouts still leave the outcome of admitted work uncertain. [Catalog client and overload tests](../../tests/HostLoom.Actors.Tests/CatalogRefreshTests.cs)
 
 After a refresh times out, call `catalog.CheckVersionAsync(minimumVersion, callerTimeout)` with a fresh wait budget. It reads the snapshot in mailbox order without loading the source. `Published` means the snapshot meets or exceeds the requested version, so the caller can use it. `BelowMinimum` includes the older snapshot observed and the caller may retry the same version if it still needs it. A later refresh for that version reuses an already-published snapshot or joins a matching in-flight load. If the check itself times out or returns `Overloaded` or `Unavailable`, the version remains unknown to that caller. A version check establishes which data is available at the time of the read, regardless of which caller published it.
 
 ## Recovering a regional catalog
 
-The example gives each region an owner that watches its worker’s completion. On a handler fault, the owner reads the authoritative version and its items, then opens ingress on a fresh actor in the same system. Old references stay closed. Requests to that region receive `Unavailable` during reconstruction. If the source read fails, the owner reports the error and keeps ingress closed until the application runs the owner again. A graceful stop ends the owner loop. [Regional catalog owner](../../examples/HostLoom.Examples.Actors/RegionalCatalogOwner.cs) · [Fault and recovery tests](../../tests/HostLoom.Tests/CatalogRecoveryTests.cs)
+The example gives each region an owner that watches its worker’s completion. On a handler fault, the owner reads the authoritative version and its items, then opens ingress on a fresh actor in the same system. Old references stay closed. Requests to that region receive `Unavailable` during reconstruction. If the source read fails, the owner reports the error and keeps ingress closed until the application runs the owner again. A graceful stop ends the owner loop. [Regional catalog owner](../../examples/HostLoom.Examples.Actors/RegionalCatalogOwner.cs) · [Fault and recovery tests](../../tests/HostLoom.Actors.Tests/CatalogRecoveryTests.cs)
 
 Run the process-restart check from the repository root:
 

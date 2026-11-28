@@ -6,4 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/HostLoom.DataGrid.Runtime/HostLoom.DataGrid.Runtime.csproj" />
   </ItemGroup>
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);HLMEXP001</NoWarn>
+  </PropertyGroup>
 </Project>

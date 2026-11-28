@@ -1,0 +1,11 @@
+<Project>
+  <!-- Experimental projects may reference each other. External callers opt in independently. -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);HLMEXP001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Diagnostics.CodeAnalysis.ExperimentalAttribute">
+      <_Parameter1>HLMEXP001</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

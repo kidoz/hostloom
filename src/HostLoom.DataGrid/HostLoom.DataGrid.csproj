@@ -3,4 +3,5 @@
     <Description>Experimental byte-map contract primitives for the HostLoom native data grid.</Description>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <Import Project="../Experimental.props" />
 </Project>

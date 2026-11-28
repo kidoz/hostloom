@@ -27,4 +27,7 @@
   <ItemGroup>
     <Compile Include="../../examples/HostLoom.Examples.Actors/RegionalCatalog.cs" Link="RegionalCatalog.cs" />
   </ItemGroup>
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);HLMEXP001</NoWarn>
+  </PropertyGroup>
 </Project>

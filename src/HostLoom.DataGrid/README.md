@@ -6,6 +6,9 @@ filesystem dependency or cache backend. The separate [storage project](../HostLo
 implements experimental WAL/recovery and generation publication. Kernel tests cover modeled quorum/commit behavior;
 they establish no real-cluster, device-durability, performance or Native AOT support.
 
+A project that uses these experimental assemblies opts in to compiler diagnostic `HLMEXP001`.
+The repository's experimental examples and tests scope this opt-in to their own project.
+
 `DataGridKey` copies its input and uses ordinal byte equality. Text conversion uses strict UTF-8
 without normalization, so canonically equivalent Unicode strings can be distinct keys. Keys
 contain 1–1024 bytes. Exported arrays are independent copies; hash codes do not define routing.

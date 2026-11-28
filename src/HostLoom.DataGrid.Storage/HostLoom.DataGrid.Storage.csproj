@@ -7,4 +7,5 @@
   <ItemGroup>
     <ProjectReference Include="../HostLoom.DataGrid/HostLoom.DataGrid.csproj" />
   </ItemGroup>
+  <Import Project="../Experimental.props" />
 </Project>
