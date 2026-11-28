@@ -18,6 +18,7 @@ internal sealed class DataGridPeerCredentials
     private readonly byte[][] _fingerprints;
     private readonly HashSet<string> _denied;
     private readonly X509Certificate2 _root;
+    internal TimeProvider Clock { get; }
 
     internal DataGridPeerCredentials(
         DataGridBootstrapConfiguration configuration,
@@ -26,7 +27,8 @@ internal sealed class DataGridPeerCredentials
         X509Certificate2 root,
         IReadOnlyList<byte[]> memberFingerprints,
         byte[] buildDigest,
-        IEnumerable<string>? deniedSha256 = null
+        IEnumerable<string>? deniedSha256 = null,
+        TimeProvider? timeProvider = null
     )
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -42,6 +44,7 @@ internal sealed class DataGridPeerCredentials
             throw new ArgumentException("Invalid member credentials.");
         Configuration = configuration;
         LocalMember = localMember;
+        Clock = timeProvider ?? TimeProvider.System;
         Certificate = certificate;
         _root = root;
         _buildDigest = (byte[])buildDigest.Clone();
@@ -81,7 +84,8 @@ internal sealed class DataGridPeerCredentials
             owner.CopyPublic(_root),
             _fingerprints,
             BuildDigest,
-            _denied
+            _denied,
+            Clock
         );
 
     private readonly byte[] _buildDigest;
@@ -95,8 +99,7 @@ internal sealed class DataGridPeerCredentials
         var digest = certificate.GetCertHash(HashAlgorithmName.SHA256);
         if (
             _denied.Contains(Convert.ToHexString(digest))
-            || certificate.NotBefore.ToUniversalTime() > DateTime.UtcNow
-            || certificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow
+            || !DataGridTlsSupport.Current(certificate, Clock)
         )
             return -1;
         for (var i = 0; i < _fingerprints.Length; i++)

@@ -23,13 +23,15 @@ internal sealed class DataGridCredentialStore<T> : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _expiry;
     private readonly int _limit;
+    private readonly TimeProvider _clock;
     private Generation _current;
     private Generation? _retiring;
     private Task? _shutdown;
     private bool _disposed;
 
-    internal DataGridCredentialStore(T material, int limit)
+    internal DataGridCredentialStore(T material, int limit, TimeProvider? timeProvider = null)
     {
+        _clock = timeProvider ?? TimeProvider.System;
         _limit = limit;
         _current = new(material, 1);
         _expiry = Expire();
@@ -49,7 +51,7 @@ internal sealed class DataGridCredentialStore<T> : IAsyncDisposable
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_current.Material.ValidUntilUtcTicks <= DateTime.UtcNow.Ticks)
+            if (_current.Material.ValidUntilUtcTicks <= _clock.GetUtcNow().UtcTicks)
                 throw new AuthenticationException("Local credentials expired.");
             if (_leases.Count == _limit)
                 throw new IOException("Credential lease capacity.");
@@ -72,7 +74,7 @@ internal sealed class DataGridCredentialStore<T> : IAsyncDisposable
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 if (_retiring is { } pending && !pending.Drained.Task.IsCompleted)
                     throw new IOException("Previous credential generation is still retiring.");
-                if (replacement.ValidUntilUtcTicks <= DateTime.UtcNow.Ticks)
+                if (replacement.ValidUntilUtcTicks <= _clock.GetUtcNow().UtcTicks)
                     throw new AuthenticationException("Replacement credentials expired.");
                 if (_current.Number == long.MaxValue)
                     throw new InvalidOperationException("Credential generation exhausted.");
@@ -117,7 +119,7 @@ internal sealed class DataGridCredentialStore<T> : IAsyncDisposable
 
     private async Task Expire()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), _clock);
         try
         {
             while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
@@ -127,7 +129,8 @@ internal sealed class DataGridCredentialStore<T> : IAsyncDisposable
                 {
                     expired = _leases
                         .Where(lease =>
-                            !lease.Expired && lease.ValidUntilUtcTicks <= DateTime.UtcNow.Ticks
+                            !lease.Expired
+                            && lease.ValidUntilUtcTicks <= _clock.GetUtcNow().UtcTicks
                         )
                         .ToArray();
                     foreach (var lease in expired)
@@ -211,7 +214,7 @@ internal sealed class DataGridCredentialStore<T> : IAsyncDisposable
                     || Expired
                     || Generation.Retired
                     || _owner._disposed
-                    || ValidUntilUtcTicks <= DateTime.UtcNow.Ticks
+                    || ValidUntilUtcTicks <= _owner._clock.GetUtcNow().UtcTicks
                 )
                     throw new DataGridCredentialRetiredException();
         }

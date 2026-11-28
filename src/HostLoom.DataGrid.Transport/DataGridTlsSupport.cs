@@ -39,10 +39,10 @@ internal static class DataGridTlsSupport
         return result;
     }
 
-    internal static void ValidateRoot(X509Certificate2 root)
+    internal static void ValidateRoot(X509Certificate2 root, TimeProvider? timeProvider = null)
     {
         if (
-            !Current(root)
+            !Current(root, timeProvider)
             || !root
                 .Extensions.OfType<X509BasicConstraintsExtension>()
                 .Any(extension => extension.CertificateAuthority)
@@ -53,21 +53,27 @@ internal static class DataGridTlsSupport
     internal static void ValidateIdentity(
         X509Certificate2 certificate,
         X509Certificate2 root,
-        bool server
+        bool server,
+        TimeProvider? timeProvider = null
     )
     {
-        ValidateRoot(root);
-        if (!Current(certificate) || !certificate.HasPrivateKey)
+        ValidateRoot(root, timeProvider);
+        if (!Current(certificate, timeProvider) || !certificate.HasPrivateKey)
             throw new AuthenticationException("Invalid local credential.");
         using var chain = new X509Chain();
         chain.ChainPolicy = ChainPolicy(root, server);
+        if (timeProvider is not null)
+            chain.ChainPolicy.VerificationTime = timeProvider.GetUtcNow().UtcDateTime;
         if (!chain.Build(certificate))
             throw new AuthenticationException("Local credential chain or usage rejected.");
     }
 
-    internal static bool Current(X509Certificate2 certificate) =>
-        certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow
-        && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow;
+    internal static bool Current(X509Certificate2 certificate, TimeProvider? timeProvider = null)
+    {
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        return certificate.NotBefore.ToUniversalTime() <= now
+            && certificate.NotAfter.ToUniversalTime() > now;
+    }
 
     internal static async ValueTask<DataGridProtocolFrame> ReadAsync(
         Stream stream,

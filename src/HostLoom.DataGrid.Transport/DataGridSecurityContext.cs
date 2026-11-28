@@ -31,7 +31,7 @@ internal sealed class DataGridSecurityContext : IAsyncDisposable
         HasClients = clients is not null;
         _configuration = Configuration.ComputeDigest();
         _build = member.BuildDigest;
-        _store = new(material, 128);
+        _store = new(material, 128, member.Clock);
     }
 
     internal DataGridCredentialStore<DataGridSecuritySnapshot>.Lease Acquire(
@@ -127,11 +127,21 @@ internal sealed class DataGridSecuritySnapshot : IDataGridCredentialMaterial
         try
         {
             var copied = member.Copy(owner);
-            DataGridTlsSupport.ValidateIdentity(copied.Certificate, copied.Root, server: true);
-            DataGridTlsSupport.ValidateIdentity(copied.Certificate, copied.Root, server: false);
+            DataGridTlsSupport.ValidateIdentity(
+                copied.Certificate,
+                copied.Root,
+                server: true,
+                copied.Clock
+            );
+            DataGridTlsSupport.ValidateIdentity(
+                copied.Certificate,
+                copied.Root,
+                server: false,
+                copied.Clock
+            );
             var policy = clients?.Copy(owner);
             if (policy is not null)
-                DataGridTlsSupport.ValidateRoot(policy.Root);
+                DataGridTlsSupport.ValidateRoot(policy.Root, copied.Clock);
             return new(owner, copied, policy);
         }
         catch
