@@ -1,13 +1,12 @@
 namespace HostLoom;
 
 /// <summary>
-/// A delivery arrived for a destination whose kill switch has paused consumption. The handler
-/// did not start. Transports keep the delivery and stop reading until <see cref="ResumeAt"/>.
+/// Consumption is deferred, for example by a kill switch or an inbox processing lease.
+/// Transports keep the delivery and stop reading until <see cref="ResumeAt"/>.
 /// </summary>
 /// <remarks>
-/// This is not a handler failure and not a <see cref="MessagingTransportException"/>: the work
-/// was refused before it began, so acceptance of a side effect is known to be false. A transport
-/// that lets the exception escape follows its ordinary failure path.
+/// A transport that supports deferral must retain the delivery for retry. Inbox completion can
+/// be uncertain even after a handler has performed side effects.
 /// </remarks>
 public sealed class ReceiveSuspendedException : Exception
 {

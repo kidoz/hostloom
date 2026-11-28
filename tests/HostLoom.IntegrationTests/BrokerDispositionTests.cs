@@ -214,6 +214,81 @@ public sealed class BrokerDispositionTests : IAsyncLifetime
         Assert.Equal(3, counter.Attempts);
     }
 
+    [Fact(
+        Timeout = 60_000,
+        Skip = BrokerAvailability.RabbitMqSkip,
+        SkipUnless = nameof(RabbitMqAvailable)
+    )]
+    public async Task RabbitMQ_redelivers_an_event_after_an_inbox_outage() =>
+        await VerifyInboxRedeliveryAsync(false, TestContext.Current.CancellationToken);
+
+    [Fact(
+        Timeout = 90_000,
+        Skip = BrokerAvailability.KafkaSkip,
+        SkipUnless = nameof(KafkaAvailable)
+    )]
+    public async Task Kafka_redelivers_an_event_after_an_inbox_outage() =>
+        await VerifyInboxRedeliveryAsync(true, TestContext.Current.CancellationToken);
+
+    private async Task VerifyInboxRedeliveryAsync(bool kafka, CancellationToken token)
+    {
+        using var deadline = Deadline(token);
+        var topic = kafka
+            ? await CreateTopicAsync("inbox-kafka", deadline.Token)
+            : _rabbit.Subscription(Unique("inbox-rabbit"), "audit");
+        var builder = Host.CreateApplicationBuilder();
+        var handled = new TaskCompletionSource<string>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        builder.Services.AddSingleton(handled);
+        var messaging = builder.Services.AddHostLoom();
+        if (kafka)
+        {
+            var replies = await CreateTopicAsync("inbox-replies", deadline.Token);
+            messaging.UseKafka(options =>
+            {
+                options.ConsumerGroup = Unique("inbox");
+                options.ResponseTopic = replies;
+            });
+        }
+        else
+            messaging.UseRabbitMq();
+
+        var attempts = 0;
+        messaging
+            .UseInbox(
+                _ =>
+                    InboxStore.FromClaim(
+                        (_, _, _) =>
+                            Interlocked.Increment(ref attempts) == 1
+                                ? throw new IOException("Store unavailable")
+                                : ValueTask.FromResult(true)
+                    ),
+                new InboxOptions { OnStoreUnavailable = InboxStoreUnavailableBehavior.Defer }
+            )
+            .AddSubscriber<InventoryChanged, InventoryHandler>(topic, "audit");
+        using var host = builder.Build();
+        await host.StartAsync(deadline.Token);
+        await host
+            .Services.GetRequiredService<IPublishEndpoint>()
+            .PublishAsync(topic, new InventoryChanged("books"), deadline.Token);
+        Assert.Equal("books", await handled.Task.WaitAsync(deadline.Token));
+        Assert.Equal(2, Volatile.Read(ref attempts));
+        await host.StopAsync(deadline.Token);
+    }
+
+    public sealed record InventoryChanged(string Category) : IEvent;
+
+    public sealed class InventoryHandler(TaskCompletionSource<string> handled)
+        : IEventHandler<InventoryChanged>
+    {
+        public ValueTask HandleAsync(InventoryChanged message, CancellationToken cancellationToken)
+        {
+            handled.TrySetResult(message.Category);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
     public async ValueTask DisposeAsync()

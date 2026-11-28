@@ -344,6 +344,22 @@ The filter reports itself in the receive-pipeline probe as `inbox` with its
 window and store. Metric: `hostloom.inbox.duplicates`; log events in
 `InboxEvents` (3310 to 3312).
 
+### Processing leases and store outages
+
+Pass an `InboxOptions` instance to `UseInbox` or `UseInMemoryInbox` to configure a
+`ProcessingLease` independently of the deduplication `Window`. The store must implement
+`ILeasedInboxStore`. It atomically claims an absent or expired key, defers redelivery while
+another claim is live, and skips completed deliveries. Successful handlers extend retention
+for the full window using their claim token. An uncertain completion defers redelivery.
+Choose a lease longer than the longest handler run. A handler that outlives its lease can
+overlap a replacement, so application side effects must tolerate repeated delivery.
+
+Set `OnStoreUnavailable = InboxStoreUnavailableBehavior.Defer` to pause and retry on a
+claim-store outage. The default runs handlers without deduplication. `RetryDelay` defaults
+to one second. RabbitMQ requeues the event and Kafka rewinds the record. The in-memory
+store retains claims for the life of its process. Upgrade all consumers of a subscription before
+enabling processing leases. A legacy consumer can acknowledge a live claim as a duplicate.
+
 ## Cancellation and concurrency
 
 - Every handler, behavior, and client method takes a `CancellationToken`;

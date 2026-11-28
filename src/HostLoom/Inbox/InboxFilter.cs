@@ -35,34 +35,63 @@ public sealed record InboxSkipped(string Key, Exception Failure);
 /// does not depend on the release succeeding.
 /// </para>
 /// <para>
-/// What remains is a process that stops between recording the key and completing the
+/// With the window-only overload, what remains is a process that stops between recording the key and completing the
 /// handlers, such as a crash or a kill. Nothing releases the key, so it stays until the window
 /// ends, and a redelivery inside the window is acknowledged as a duplicate without running the
 /// handlers: that event is lost. A release that fails, and a store that does not implement one,
 /// lose a failed run's redeliveries the same way. The window also bounds how long a redelivery
 /// is recognised and how much the store holds; a day covers a broker's redelivery horizon in
-/// most deployments.
+/// most deployments. A processing lease uses a separate in-progress state and defers a redelivery
+/// until the claim completes or expires.
 /// </para>
 /// </remarks>
-public sealed class InboxFilter : IFilter<ReceiveContext>
+public sealed partial class InboxFilter : IFilter<ReceiveContext>
 {
     // The delivery's token cannot bound the release: it may be the very cancellation being
     // handled. A few seconds covers a remote store's round trip under load, while keeping a slow
     // store from holding the transport's requeue or rewind, and on Kafka the partition, for long.
     private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(5);
 
+    [LoggerMessage(
+        3310,
+        LogLevel.Debug,
+        "Delivery {Key} was already handled inside the inbox window; its handlers were not run.",
+        EventName = "InboxDuplicate"
+    )]
+    private static partial void LogDuplicate(ILogger logger, string key);
+
     private readonly IInboxStore _store;
-    private readonly TimeSpan _window;
+    private readonly InboxOptions _options;
+    private readonly ILeasedInboxStore? _leasedStore;
+    private readonly TimeProvider _clock;
     private readonly ILogger<InboxFilter> _logger;
 
     /// <summary>Creates the filter over <paramref name="store"/> with <paramref name="window"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The window is not positive.</exception>
     public InboxFilter(IInboxStore store, TimeSpan window, ILogger<InboxFilter>? logger = null)
+        : this(store, new InboxOptions { Window = window }, logger) { }
+
+    /// <summary>Creates an inbox filter with explicit processing and outage behavior. A processing lease requires a store with atomic claim and completion support.</summary>
+    public InboxFilter(
+        IInboxStore store,
+        InboxOptions options,
+        ILogger<InboxFilter>? logger = null,
+        TimeProvider? timeProvider = null
+    )
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
         _store = store;
-        _window = window;
+        _options = options;
+        _clock = timeProvider ?? TimeProvider.System;
+        if (options.ProcessingLease.HasValue)
+            _leasedStore =
+                store as ILeasedInboxStore
+                ?? throw new ArgumentException(
+                    "A processing lease requires an ILeasedInboxStore.",
+                    nameof(store)
+                );
         _logger = logger ?? NullLogger<InboxFilter>.Instance;
     }
 
@@ -102,12 +131,24 @@ public sealed class InboxFilter : IFilter<ReceiveContext>
 
         var key = KeyFor(eventContext);
         var claimToken = Guid.NewGuid();
-        bool first;
+        InboxClaimStatus claim;
         try
         {
-            first = await _store
-                .TryRecordAsync(key, claimToken, _window, context.CancellationToken)
-                .ConfigureAwait(false);
+            if (_leasedStore is not null)
+                claim = await _leasedStore
+                    .ClaimAsync(
+                        key,
+                        claimToken,
+                        _options.ProcessingLease!.Value,
+                        context.CancellationToken
+                    )
+                    .ConfigureAwait(false);
+            else
+                claim = await _store
+                    .TryRecordAsync(key, claimToken, _options.Window, context.CancellationToken)
+                    .ConfigureAwait(false)
+                    ? InboxClaimStatus.Acquired
+                    : InboxClaimStatus.Completed;
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
@@ -115,6 +156,8 @@ public sealed class InboxFilter : IFilter<ReceiveContext>
         }
         catch (Exception exception)
         {
+            if (_options.OnStoreUnavailable == InboxStoreUnavailableBehavior.Defer)
+                throw Defer(eventContext, exception);
             var skipped = new InboxSkipped(key, exception);
             context.AddOrUpdatePayload(() => skipped, _ => skipped);
             _logger.LogWarning(
@@ -127,7 +170,10 @@ public sealed class InboxFilter : IFilter<ReceiveContext>
             return;
         }
 
-        if (!first)
+        if (claim == InboxClaimStatus.Processing)
+            throw Defer(eventContext);
+
+        if (claim == InboxClaimStatus.Completed)
         {
             var duplicate = new InboxDuplicate(key);
             context.AddOrUpdatePayload(() => duplicate, _ => duplicate);
@@ -139,17 +185,15 @@ public sealed class InboxFilter : IFilter<ReceiveContext>
                     { "messaging.consumer.group.name", eventContext.Subscription },
                 }
             );
-            if (_logger.IsEnabled(LogLevel.Debug))
-            {
-                _logger.LogDebug(
-                    InboxEvents.Duplicate,
-                    "Delivery {Key} was already handled inside the inbox window; its handlers were not run.",
-                    key
-                );
-            }
-
+            LogDuplicate(_logger, key);
             return;
         }
+
+        if (claim != InboxClaimStatus.Acquired)
+            throw Defer(
+                eventContext,
+                new InvalidOperationException("The inbox store returned an unknown claim status.")
+            );
 
         try
         {
@@ -162,6 +206,26 @@ public sealed class InboxFilter : IFilter<ReceiveContext>
             await ReleaseAsync(key, claimToken).ConfigureAwait(false);
             throw;
         }
+
+        if (_leasedStore is not null)
+        {
+            try
+            {
+                await _leasedStore
+                    .CompleteAsync(key, claimToken, _options.Window, context.CancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+                when (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                // The completion may already be durable. Leave the claim intact for redelivery.
+                throw Defer(eventContext, exception);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -169,9 +233,29 @@ public sealed class InboxFilter : IFilter<ReceiveContext>
     {
         ArgumentNullException.ThrowIfNull(context);
         var scope = context.CreateScope("inbox");
-        scope.Set("window", _window);
+        scope.Set("window", _options.Window);
+        if (_options.ProcessingLease is { } lease)
+            scope.Set("processingLease", lease);
         scope.Set("store", _store.GetType().Name);
-        scope.Set("onUnavailable", "run");
+        scope.Set(
+            "onUnavailable",
+            _options.OnStoreUnavailable == InboxStoreUnavailableBehavior.Defer ? "defer" : "run"
+        );
+    }
+
+    private ReceiveSuspendedException Defer(EventReceiveContext context, Exception? failure = null)
+    {
+        if (failure is not null)
+            _logger.LogWarning(
+                InboxEvents.StoreUnavailable,
+                failure,
+                "Inbox settlement is unavailable; delivery will be retried."
+            );
+        return new ReceiveSuspendedException(
+            context.Destination,
+            context.Subscription,
+            _clock.GetUtcNow() + _options.RetryDelay
+        );
     }
 
     /// <summary>
