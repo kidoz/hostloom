@@ -41,7 +41,7 @@ A custom transport registers with
 | `EnableIdempotence` | `true` | Idempotent producer |
 | `AllowedReplyTopics` | empty | Reply topics a request may name in `hostloom-reply-to`. Empty denies every request; add each caller's response topic. A header outside the set is rejected as malformed before the handler runs |
 | `AllowAnyReplyTopic` | `false` | Explicitly bypass the allowlist for trusted request producers. Topic syntax is still validated. Enabling this permits the producer to direct replies using the handler service's credentials |
-| `MaxRequestAge` | `null` | When set, a request record whose Kafka timestamp is older than this is rejected as malformed (committed, never handled) |
+| `MaxRequestAge` | 5 minutes | Set `null` for unbounded replay. Otherwise, a request record whose Kafka timestamp is older than this is rejected as malformed (committed, never handled) |
 | `SecurityProtocol` | `null` | `Plaintext`, `Ssl`, `SaslPlaintext`, or `SaslSsl`; unset leaves the client library's plaintext default |
 | `SaslMechanism` | `null` | SASL mechanism; requires a SASL `SecurityProtocol` |
 | `SaslUsername`, `SaslPassword` | `null` | SASL credentials; require a SASL `SecurityProtocol`, else the transport refuses to start rather than connect unauthenticated. The password is never logged or included in an exception |

@@ -112,6 +112,28 @@ public sealed class KafkaRequestBroker : IRequestBroker, IEventBroker, IBrokerHe
         ArgumentException.ThrowIfNullOrWhiteSpace(_options.ResponseTopic);
         ArgumentException.ThrowIfNullOrWhiteSpace(_options.ClientId);
         ValidateSecurity(_options);
+        if (_options.MaxRequestAge is { } age)
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(age, TimeSpan.Zero);
+        if (
+            _options.SecurityProtocol == SecurityProtocol.SaslPlaintext
+            && (
+                _options.SaslMechanism
+                    is SaslMechanism.Plain
+                        or SaslMechanism.ScramSha256
+                        or SaslMechanism.ScramSha512
+                || !string.IsNullOrEmpty(_options.SaslPassword)
+            )
+            && !_options
+                .BootstrapServers.Split(',', StringSplitOptions.TrimEntries)
+                .All(static server =>
+                    Uri.TryCreate($"tcp://{server}", UriKind.Absolute, out var uri)
+                    && uri.IsLoopback
+                )
+        )
+            _logger.LogWarning(
+                new EventId(3321, "KafkaPlaintextCredentials"),
+                "Kafka SASL credentials are configured for a non-loopback broker without TLS."
+            );
         _clock = timeProvider ?? TimeProvider.System;
         _shutdownToken = _shutdown.Token;
 

@@ -39,9 +39,9 @@ public sealed class KafkaOptions
     /// <summary>
     /// When set, a request record whose Kafka timestamp is older than this is rejected as
     /// malformed instead of handled: it is skipped and committed, never re-run. Bounds how far a
-    /// retained or replayed request stream can be replayed into handlers. Unset by default.
+    /// retained or replayed request stream can be replayed into handlers. Defaults to five minutes; set null for unbounded replay.
     /// </summary>
-    public TimeSpan? MaxRequestAge { get; set; }
+    public TimeSpan? MaxRequestAge { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Wire security for every producer and consumer this transport builds. Unset, the client

@@ -107,9 +107,8 @@ to the handler service's allowlist before serving requests. Unmatched requests a
 as malformed, so callers time out. Deployments that intentionally trust every request producer may
 set `options.AllowAnyReplyTopic = true` to retain unrestricted routing. This bypasses the allowlist
 and lets callers direct replies using the handler's produce credentials; topic syntax is still
-checked. `MaxRequestAge` additionally rejects a request record
-older than the given age, so a retained or replayed request stream cannot
-be pushed through the handlers again.
+checked. By default, `MaxRequestAge` skips timestamped request records older than five minutes.
+Set it to a longer duration for expected consumer delays or to `null` for unbounded replay.
 
 The request timeout covers reply-consumer startup and partition assignment, producing the
 request, and waiting for its reply as one deadline. Caller cancellation remains cancellation;
