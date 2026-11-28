@@ -1,12 +1,12 @@
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace HostLoom.AspNetCore.WebSockets;
 
-internal sealed class WebSocketSession : IWebSocketSessionHandle
+internal sealed partial class WebSocketSession : IWebSocketSessionHandle
 {
     private readonly WebSocket _socket;
     private readonly IWebSocketHubProtocol _protocol;
@@ -22,6 +22,7 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
     private readonly FixedWindowRateLimiter _controlFrames;
     private readonly FixedWindowRateLimiter _requestFrames;
     private readonly ILogger<WebSocketSession> _logger;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _completion = new(
         TaskCreationOptions.RunContinuationsAsynchronously
@@ -52,7 +53,8 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
         DateTimeOffset connectedAt,
         DateTimeOffset expiresAt,
         string? subject,
-        ILogger<WebSocketSession> logger
+        ILogger<WebSocketSession> logger,
+        IServiceScopeFactory scopeFactory
     )
     {
         _socket = socket;
@@ -66,6 +68,7 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
         _expiresAt = expiresAt;
         _subject = subject;
         _logger = logger;
+        _scopeFactory = scopeFactory;
         _controlFrames = new(timeProvider, configuration.Options.MaximumControlFramesPerSecond);
         _requestFrames = new(timeProvider, configuration.Options.MaximumRequestsPerSecond);
         _outbound = new ByteBoundedOutboundQueue(
@@ -125,10 +128,41 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var shutdown = _registry.Register(this);
+        if (shutdown is { Registered: false } rejection)
+        {
+            WebSocketDiagnostics.HandshakeWasRejected(rejection.Reason);
+            WebSocketLog.HandshakeRejected(_logger, rejection.Reason);
+            using var timeout = new CancellationTokenSource(
+                _configuration.Options.CloseTimeout,
+                _timeProvider
+            );
+            using var close = CancellationTokenSource.CreateLinkedTokenSource(
+                timeout.Token,
+                cancellationToken
+            );
+            try
+            {
+                await _socket
+                    .CloseOutputAsync(rejection.Status, rejection.Reason, close.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (close.IsCancellationRequested) { }
+            catch (WebSocketException) { }
+            finally
+            {
+                _stop.Dispose();
+                _completion.TrySetResult();
+            }
+            return;
+        }
         WebSocketDiagnostics.SessionOpened(_protocol.SubProtocol);
         WebSocketLog.SessionOpened(_logger, Id, _protocol.SubProtocol, _subject);
         using var expiryCancellation = new CancellationTokenSource();
         var expiry = ExpireAsync(expiryCancellation.Token);
+        var revalidation =
+            _configuration.Options.RevalidationInterval is { } interval && shutdown is null
+                ? RevalidateAsync(interval, expiryCancellation.Token)
+                : Task.CompletedTask;
         var writer = WriteLoopAsync(cancellationToken);
         try
         {
@@ -255,7 +289,7 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
                 await expiryCancellation.CancelAsync().ConfigureAwait(false);
                 try
                 {
-                    await expiry.ConfigureAwait(false);
+                    await Task.WhenAll(expiry, revalidation).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (expiryCancellation.IsCancellationRequested)
                 { }
@@ -472,7 +506,7 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
         HubFrame frame;
         try
         {
-            frame = _protocol.Decode(payload.Span);
+            frame = _protocol.DecodeMemory(payload);
         }
         catch (InvalidDataException)
         {
@@ -587,702 +621,6 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
         _ = TryQueue(new HubFrame { Kind = HubFrameKind.Pong, StreamId = frame.StreamId });
     }
 
-    private void StartRequest(HubFrame frame)
-    {
-        if (frame.StreamId == Guid.Empty)
-        {
-            _ = TryQueue(
-                WebSocketRequestRouter.Fault(
-                    Guid.Empty,
-                    HubFaultCodes.InvalidFrame,
-                    "A stream identifier other than the session identifier is required."
-                )
-            );
-            return;
-        }
-
-        if (_requests.Count >= _configuration.Options.MaximumConcurrentRequestsPerConnection)
-        {
-            _ = TryQueue(
-                WebSocketRequestRouter.Fault(
-                    frame.StreamId,
-                    HubFaultCodes.CapacityExceeded,
-                    "Too many requests are active."
-                )
-            );
-            return;
-        }
-
-        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-        if (
-            _subscriptions.ContainsKey(frame.StreamId)
-            || !_requests.TryAdd(frame.StreamId, cancellation)
-        )
-        {
-            cancellation.Dispose();
-            _ = TryQueue(
-                WebSocketRequestRouter.Fault(
-                    frame.StreamId,
-                    HubFaultCodes.DuplicateStream,
-                    "The request stream is already active."
-                )
-            );
-            return;
-        }
-
-#pragma warning disable CA2025 // The request disposes its own source in ProcessRequestAsync, and RunAsync joins every tracked task before disposing what is left.
-        var task = ProcessRequestAsync(frame, cancellation);
-#pragma warning restore CA2025
-        _requestTasks[frame.StreamId] = task;
-        if (task.IsCompleted)
-        {
-            // A request that finished before this assignment already ran its cleanup, so it would
-            // otherwise leave the entry behind for the life of the connection.
-            _requestTasks.TryRemove(frame.StreamId, out _);
-        }
-    }
-
-    private async Task ProcessRequestAsync(HubFrame frame, CancellationTokenSource cancellation)
-    {
-        try
-        {
-            var response = await _router
-                .RouteAsync(frame, _user, cancellation.Token, _protocol.SubProtocol)
-                .ConfigureAwait(false);
-            if (_stop.IsCancellationRequested)
-            {
-                return;
-            }
-
-            var encoded = _protocol.Encode(response);
-            var maximumMessageSize = _configuration.Options.MaximumMessageSize;
-            if (encoded.Length > maximumMessageSize)
-            {
-                // The handler, not this client, produced the size, so the stream ends with a
-                // fault the client can classify and the connection stays open. Only a registered
-                // operation name is logged; caller-supplied text never becomes a log property.
-                WebSocketLog.ResponseTooLarge(
-                    _logger,
-                    Id,
-                    frame.Operation is { } operation
-                    && _configuration.TryGetRequest(operation, out _)
-                        ? operation
-                        : null,
-                    encoded.Length,
-                    maximumMessageSize
-                );
-                response = WebSocketRequestRouter.Fault(
-                    frame.StreamId,
-                    HubFaultCodes.MessageTooLarge,
-                    "The response exceeded the maximum message size."
-                );
-                encoded = _protocol.Encode(response);
-            }
-
-            if (!TryQueue(response, encoded))
-            {
-                AbortUnlessClosing();
-            }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception)
-        {
-            _logger.LogError(
-                WebSocketEvents.OperationFailed,
-                exception,
-                "WebSocket request response failed for session {SessionId}.",
-                Id
-            );
-            try
-            {
-                if (
-                    !_stop.IsCancellationRequested
-                    && !TryQueue(
-                        WebSocketRequestRouter.Fault(
-                            frame.StreamId,
-                            HubFaultCodes.RequestFailed,
-                            "The response could not be encoded."
-                        )
-                    )
-                )
-                    AbortUnlessClosing();
-            }
-            catch (Exception)
-            {
-                AbortUnlessClosing();
-            }
-        }
-        finally
-        {
-            // Releasing here, rather than at session end, is what keeps a long-lived connection's
-            // memory proportional to requests in flight. TryRemove decides the owner so the
-            // shutdown path cannot dispose the same source a second time.
-            if (_requests.TryRemove(frame.StreamId, out var cancellationSource))
-            {
-                cancellationSource.Dispose();
-            }
-
-            _requestTasks.TryRemove(frame.StreamId, out _);
-        }
-    }
-
-    private async ValueTask SubscribeAsync(HubFrame frame)
-    {
-        if (
-            frame.StreamId == Guid.Empty
-            || string.IsNullOrWhiteSpace(frame.Topic)
-            || !_configuration.TryGetTopic(frame.Topic, out var topic)
-        )
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic: null,
-                "topic_not_found",
-                HubFaultCodes.TopicNotFound,
-                "The requested topic is not registered."
-            );
-            return;
-        }
-
-        if (frame.Key is { Length: > 256 })
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "key_too_long",
-                HubFaultCodes.InvalidFrame,
-                "The subscription key is too long."
-            );
-            return;
-        }
-
-        if (!topic.Keyed && !string.IsNullOrEmpty(frame.Key))
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "key_not_allowed",
-                HubFaultCodes.InvalidFrame,
-                "This topic does not accept subscription keys."
-            );
-            return;
-        }
-
-        if (topic.Keyed && !topic.AllowTopicWideSubscription && string.IsNullOrEmpty(frame.Key))
-        {
-            // A keyless subscriber to a keyed topic would receive every key's events, so unless
-            // the registration opted in, a missing key is denied before the policy runs: a policy
-            // that only checks scope would otherwise approve a cross-key wildcard.
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "key_required",
-                HubFaultCodes.Forbidden,
-                "A subscription key is required for this topic."
-            );
-            return;
-        }
-
-        var credit = frame.Credit ?? 0;
-        if (credit <= 0 || credit > _configuration.Options.MaximumCreditPerSubscription)
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "invalid_credit",
-                HubFaultCodes.InvalidFrame,
-                "Initial credit is outside the allowed range."
-            );
-            return;
-        }
-
-        if (_subscriptions.Count >= _configuration.Options.MaximumSubscriptionsPerConnection)
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "capacity",
-                HubFaultCodes.CapacityExceeded,
-                "Too many subscriptions are active."
-            );
-            return;
-        }
-
-        if (!await _router.AuthorizeTopicAsync(topic, frame.Key, _user).ConfigureAwait(false))
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "forbidden",
-                HubFaultCodes.Forbidden,
-                "The caller is not authorized for this topic."
-            );
-            return;
-        }
-
-        var state = new SubscriptionState(
-            frame.StreamId,
-            topic.Name,
-            frame.Key,
-            credit,
-            _stop.Token
-        );
-        if (_requests.ContainsKey(frame.StreamId) || !_subscriptions.TryAdd(frame.StreamId, state))
-        {
-            DenySubscription(
-                frame.StreamId,
-                topic.Name,
-                "duplicate_stream",
-                HubFaultCodes.DuplicateStream,
-                "The subscription stream is already active."
-            );
-            state.Stop(_outbound.Release);
-            state.InitializationFinished();
-            return;
-        }
-
-        _registry.Subscribe(this, topic.Name, frame.Key);
-        WebSocketDiagnostics.SubscriptionAdded(topic.Name);
-        if (
-            !TryQueue(
-                new HubFrame
-                {
-                    Kind = HubFrameKind.Subscribed,
-                    StreamId = frame.StreamId,
-                    Topic = topic.Name,
-                    Key = frame.Key,
-                    Credit = credit,
-                }
-            )
-        )
-        {
-            state.Stop(_outbound.Release);
-            state.InitializationFinished();
-            AbortUnlessClosing();
-            return;
-        }
-
-        StartSubscriptionInitialization(topic, state);
-    }
-
-    private void StartSubscriptionInitialization(TopicRoute topic, SubscriptionState state)
-    {
-#pragma warning disable CA2025 // RunAsync joins every tracked initialization task before releasing session state.
-        var task = InitializeSubscriptionAsync(topic, state);
-#pragma warning restore CA2025
-        _subscriptionTasks[state.StreamId] = task;
-        if (task.IsCompleted)
-        {
-            _subscriptionTasks.TryRemove(state.StreamId, out _);
-        }
-    }
-
-    private async Task InitializeSubscriptionAsync(TopicRoute topic, SubscriptionState state)
-    {
-        // The timeout bounds the whole initialization, including every wait for credit. Without
-        // it a client that never adds credit would hold the provider's enumerator and its DI scope
-        // open for the life of the session.
-        var timeout = _configuration.Options.SnapshotInitializationTimeout;
-        using var stalled = new CancellationTokenSource(timeout, _timeProvider);
-        using var initialization = CancellationTokenSource.CreateLinkedTokenSource(
-            state.SnapshotCancellationToken,
-            stalled.Token
-        );
-        var cancellationToken = initialization.Token;
-        try
-        {
-            var context = new WebSocketTopicSnapshotContext(topic.Name, state.Key, _user);
-            await foreach (
-                var item in _router
-                    .GetTopicSnapshotAsync(topic, context, cancellationToken)
-                    .WithCancellation(cancellationToken)
-                    .ConfigureAwait(false)
-            )
-            {
-                if (
-                    state.Key is not null
-                    && !string.Equals(state.Key, item.Key, StringComparison.Ordinal)
-                )
-                {
-                    continue;
-                }
-
-                var frame = new HubFrame
-                {
-                    Kind = HubFrameKind.Event,
-                    StreamId = state.StreamId,
-                    Topic = topic.Name,
-                    Key = item.Key,
-                    EventId = Guid.NewGuid(),
-                    Sequence = 0,
-                    Payload = item.Payload,
-                };
-                var encoded = _protocol.Encode(frame);
-                var maximumMessageSize = _configuration.Options.MaximumMessageSize;
-                if (encoded.Length > maximumMessageSize)
-                {
-                    // The provider produced a value this session can never deliver. That is a
-                    // failure of this one stream, handled below like any other provider fault,
-                    // rather than a reason to abort the connection.
-                    WebSocketDiagnostics.EventDropped(topic.Name, "message_too_large");
-                    throw new InvalidDataException(
-                        $"A WebSocket topic snapshot value encoded to {encoded.Length} bytes, above the {maximumMessageSize} byte limit."
-                    );
-                }
-
-                await state.WaitForCreditAsync(cancellationToken).ConfigureAwait(false);
-                var write = state.WriteSnapshot(() => TryQueue(frame, encoded));
-                if (write is SnapshotWriteDisposition.Failed)
-                {
-                    // Size was checked above, so a failed write means the outbound budget was
-                    // exhausted (the slow-client path already aborted) or the session is closing.
-                    AbortUnlessClosing();
-                    return;
-                }
-
-                if (write is SnapshotWriteDisposition.Stopped)
-                {
-                    return;
-                }
-            }
-
-            if (!state.CompleteInitialization(_outbound.TryWriteReserved, _outbound.Release))
-            {
-                AbortUnlessClosing();
-            }
-        }
-        catch (OperationCanceledException)
-            when (state.SnapshotCancellationToken.IsCancellationRequested) { }
-        catch (Exception) when (state.SnapshotCancellationToken.IsCancellationRequested) { }
-        catch (Exception) when (stalled.IsCancellationRequested)
-        {
-            WebSocketLog.SnapshotStalled(_logger, topic.Name, Id, timeout.TotalMilliseconds);
-            RemoveFailedSubscription(
-                state,
-                HubFaultCodes.SnapshotStalled,
-                "The topic snapshot did not finish within the initialization timeout."
-            );
-        }
-        catch (Exception exception)
-        {
-            WebSocketLog.SnapshotFailed(_logger, topic.Name, Id, exception);
-            RemoveFailedSubscription(
-                state,
-                HubFaultCodes.SnapshotFailed,
-                "The topic snapshot could not be loaded."
-            );
-        }
-        finally
-        {
-            state.InitializationFinished();
-            _subscriptionTasks.TryRemove(state.StreamId, out _);
-        }
-    }
-
-    /// <summary>
-    /// Ends a subscription whose initialization failed: membership and state go first so no live
-    /// event can follow the terminal fault on the stream.
-    /// </summary>
-    private void RemoveFailedSubscription(SubscriptionState state, string code, string message)
-    {
-        if (
-            !_subscriptions.TryRemove(
-                new KeyValuePair<Guid, SubscriptionState>(state.StreamId, state)
-            )
-        )
-        {
-            return;
-        }
-
-        _registry.Unsubscribe(this, state.Topic, state.Key);
-        state.Stop(_outbound.Release);
-        WebSocketDiagnostics.SubscriptionRemoved(state.Topic);
-        if (!TryQueue(WebSocketRequestRouter.Fault(state.StreamId, code, message)))
-        {
-            AbortUnlessClosing();
-        }
-    }
-
-    private void AddCredit(HubFrame frame)
-    {
-        if (
-            _subscriptions.TryGetValue(frame.StreamId, out var subscription)
-            && frame.Credit is { } credit
-            && subscription.TryAddCredit(
-                credit,
-                _configuration.Options.MaximumCreditPerSubscription
-            )
-        )
-        {
-            return;
-        }
-
-        FaultSubscription(frame.StreamId, "Credit is invalid for this subscription.");
-    }
-
-    private void Acknowledge(HubFrame frame)
-    {
-        if (
-            _subscriptions.TryGetValue(frame.StreamId, out var subscription)
-            && frame.Sequence is { } sequence
-            && sequence > 0
-        )
-        {
-            subscription.Acknowledge(sequence);
-            return;
-        }
-
-        FaultSubscription(frame.StreamId, "The acknowledgement is invalid.");
-    }
-
-    /// <summary>
-    /// A fault after <c>subscribed</c> is terminal for the peer, so the subscription is removed
-    /// before the fault is queued and no <c>complete</c> follows. Leaving it live would keep
-    /// delivering events on a stream the client has already discarded.
-    /// </summary>
-    private void FaultSubscription(Guid streamId, string message)
-    {
-        _ = TryRemoveSubscription(streamId);
-        _ = TryQueue(WebSocketRequestRouter.Fault(streamId, HubFaultCodes.InvalidFrame, message));
-    }
-
-    private bool TryRemoveSubscription(Guid streamId)
-    {
-        if (!_subscriptions.TryRemove(streamId, out var subscription))
-        {
-            return false;
-        }
-
-        _registry.Unsubscribe(this, subscription.Topic, subscription.Key);
-        subscription.Stop(_outbound.Release);
-        WebSocketDiagnostics.SubscriptionRemoved(subscription.Topic);
-        return true;
-    }
-
-    private void Unsubscribe(Guid streamId, bool sendComplete)
-    {
-        if (!TryRemoveSubscription(streamId))
-        {
-            _ = TryQueue(
-                WebSocketRequestRouter.Fault(
-                    streamId,
-                    HubFaultCodes.InvalidFrame,
-                    "The subscription does not exist."
-                )
-            );
-            return;
-        }
-
-        if (sendComplete)
-        {
-            _ = TryQueue(new HubFrame { Kind = HubFrameKind.Complete, StreamId = streamId });
-        }
-    }
-
-    private void DenySubscription(
-        Guid streamId,
-        string? topic,
-        string reason,
-        string faultCode,
-        string faultMessage
-    )
-    {
-        WebSocketLog.SubscriptionDenied(_logger, Id, topic, reason);
-        _ = TryQueue(WebSocketRequestRouter.Fault(streamId, faultCode, faultMessage));
-    }
-
-    private bool TryQueue(HubFrame frame) => TryQueue(frame, _protocol.Encode(frame));
-
-    private bool TryQueue(HubFrame frame, byte[] encoded)
-    {
-        if (frame.Kind is HubFrameKind.Fault && frame.Code is { } code)
-        {
-            WebSocketDiagnostics.FaultGenerated(code);
-        }
-
-        if (!TryReserve(frame, encoded, out var reserved))
-        {
-            return false;
-        }
-
-        if (_outbound.TryWriteReserved(reserved))
-        {
-            return true;
-        }
-
-        if (frame.Kind is HubFrameKind.Event && frame.Topic is { } topic)
-        {
-            WebSocketDiagnostics.EventDropped(topic, "queue_unavailable");
-        }
-
-        return false;
-    }
-
-    private bool TryReserve(HubFrame frame, byte[] payload, out OutboundFrame reserved)
-    {
-        if (payload.Length > _configuration.Options.MaximumMessageSize)
-        {
-            // Size is a property of the frame, not of this client's pace, so an oversized frame
-            // is refused without the slow-client abort below.
-            if (frame.Kind is HubFrameKind.Event && frame.Topic is { } topic)
-            {
-                WebSocketDiagnostics.EventDropped(topic, "message_too_large");
-            }
-
-            reserved = default;
-            return false;
-        }
-
-        var eventTopic = frame.Kind is HubFrameKind.Event ? frame.Topic : null;
-        if (_outbound.TryReserve(payload, _protocol.MessageType, eventTopic, out reserved))
-        {
-            return true;
-        }
-
-        if (eventTopic is not null)
-        {
-            WebSocketDiagnostics.EventDropped(eventTopic, "queue_capacity");
-        }
-
-        AbortSlowClient(frame.Kind, eventTopic);
-
-        return false;
-    }
-
-    private void AbortSlowClient(HubFrameKind frameKind, string? topic)
-    {
-        if (Interlocked.Exchange(ref _slowClientAbortLogged, 1) != 0)
-        {
-            return;
-        }
-
-        WebSocketLog.SlowClientAborted(
-            _logger,
-            Id,
-            frameKind,
-            topic,
-            _configuration.Options.MaximumQueuedFramesPerConnection,
-            _configuration.Options.MaximumQueuedBytesPerConnection
-        );
-        Abort();
-    }
-
-    private async Task WriteLoopAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await foreach (
-                var frame in _outbound.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false)
-            )
-            {
-                try
-                {
-                    await _socket
-                        .SendAsync(frame.Payload, frame.MessageType, true, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (frame.EventTopic is { } topic)
-                    {
-                        WebSocketDiagnostics.EventSent(topic);
-                    }
-                }
-                finally
-                {
-                    _outbound.Release(frame);
-                }
-            }
-
-            if (
-                Volatile.Read(ref _aborted) == 0
-                && _socket.State is WebSocketState.Open or WebSocketState.CloseReceived
-            )
-            {
-                var close = CurrentClose;
-                await _socket
-                    .CloseOutputAsync(close.Status, close.Reason, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        catch (Exception exception)
-            when ((exception is OperationCanceledException or ObjectDisposedException) && IsAborted)
-        {
-            // A send pending when the socket was aborted fails instead of completing; the abort
-            // is the outcome, not a fault in the writer.
-        }
-        catch (WebSocketException)
-        {
-            Abort();
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(exception, "WebSocket writer failed for session {SessionId}.", Id);
-            Abort();
-        }
-    }
-
-    private async ValueTask<InboundMessage> ReceiveAsync(CancellationToken cancellationToken)
-    {
-        var buffer = ArrayPool<byte>.Shared.Rent(_configuration.Options.ReceiveBufferSize);
-        try
-        {
-            var writer = new ArrayBufferWriter<byte>();
-            WebSocketMessageType? messageType = null;
-            while (true)
-            {
-                var result = await _socket
-                    .ReceiveAsync(buffer, cancellationToken)
-                    .ConfigureAwait(false);
-                if (result.MessageType is WebSocketMessageType.Close)
-                {
-                    return new InboundMessage(
-                        InboundKind.Close,
-                        ReadOnlyMemory<byte>.Empty,
-                        result.MessageType,
-                        result.CloseStatus
-                    );
-                }
-
-                // Violations are returned rather than thrown so the loop can start a close and
-                // keep reading until the peer answers it.
-                messageType ??= result.MessageType;
-                if (messageType != result.MessageType)
-                {
-                    return new InboundMessage(
-                        InboundKind.InvalidFragment,
-                        ReadOnlyMemory<byte>.Empty,
-                        result.MessageType,
-                        null
-                    );
-                }
-
-                if (writer.WrittenCount + result.Count > _configuration.Options.MaximumMessageSize)
-                {
-                    return new InboundMessage(
-                        InboundKind.TooLarge,
-                        ReadOnlyMemory<byte>.Empty,
-                        result.MessageType,
-                        null
-                    );
-                }
-
-                writer.Write(buffer.AsSpan(0, result.Count));
-                if (result.EndOfMessage)
-                {
-                    return new InboundMessage(
-                        InboundKind.Message,
-                        writer.WrittenMemory.ToArray(),
-                        result.MessageType,
-                        null
-                    );
-                }
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
-
     /// <summary>
     /// Records the close status and reason; the first request wins. Status and reason are
     /// published together, so a writer that sees a close in progress never reads half of one.
@@ -1321,6 +659,56 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
         RequestDisconnect(WebSocketCloseStatus.PolicyViolation, "session_expired");
     }
 
+    private async Task RevalidateAsync(TimeSpan interval, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(interval, _timeProvider, cancellationToken).ConfigureAwait(false);
+                // A callback which ignores cancellation cannot hold the socket or delay shutdown.
+                // The callback owns its scope until it finishes, even after this wait ends.
+                using var timeout = new CancellationTokenSource(interval, _timeProvider);
+                using var check = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken,
+                    timeout.Token
+                );
+                if (
+                    !await CheckPrincipalAsync(_scopeFactory, _user, check.Token)
+                        .WaitAsync(check.Token)
+                        .ConfigureAwait(false)
+                )
+                {
+                    RequestDisconnect(WebSocketCloseStatus.PolicyViolation, "revoked");
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            WebSocketLog.RevalidationFailed(_logger, Id, exception);
+            RequestDisconnect(WebSocketCloseStatus.InternalServerError, "revalidation_failed");
+        }
+    }
+
+    private static async Task<bool> CheckPrincipalAsync(
+        IServiceScopeFactory factory,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken
+    )
+    {
+        var scope = factory.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var revalidator =
+                scope.ServiceProvider.GetRequiredService<IWebSocketSessionRevalidator>();
+            return await revalidator
+                .RevalidateAsync(principal, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
     private string GetDiagnosticCloseReason()
     {
         if (Volatile.Read(ref _aborted) != 0)
@@ -1332,6 +720,8 @@ internal sealed class WebSocketSession : IWebSocketSessionHandle
         return close.Reason switch
         {
             "session_expired" => "session_expired",
+            "revoked" => "revoked",
+            "revalidation_failed" => "revalidation_failed",
             "server_shutdown" => "server_shutdown",
             "rate_limited" => "rate_limited",
             "The message exceeded the configured limit." => "message_too_large",

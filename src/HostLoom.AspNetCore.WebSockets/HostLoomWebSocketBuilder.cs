@@ -41,7 +41,7 @@ public sealed class HostLoomWebSocketBuilder
                 typeof(TRequest),
                 typeof(TResponse),
                 typeof(WebSocketRequestInvoker<TRequest, TResponse>),
-                authorizationPolicy
+                authorizationPolicy ?? _configuration.Options.DefaultAuthorizationPolicy
             )
         );
         _hostLoom.AddRequestClient<TRequest, TResponse>();
@@ -124,7 +124,7 @@ public sealed class HostLoomWebSocketBuilder
                 keyed,
                 allowTopicWideSubscription,
                 keySelector,
-                authorizationPolicy
+                authorizationPolicy ?? _configuration.Options.DefaultAuthorizationPolicy
             )
         );
         _hostLoom.AddSubscriber<TEvent, WebSocketEventForwarder<TEvent>>(source, subscription);

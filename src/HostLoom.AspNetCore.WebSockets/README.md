@@ -5,6 +5,13 @@ subscriptions. It runs on ASP.NET Core/Kestrel and does not use SignalR.
 
 ## Registration
 
+A gateway-wide `DefaultAuthorizationPolicy` applies to routes that omit their policy.
+An explicit route policy takes precedence. With `RequireExplicitAuthorization = true`,
+startup rejects any route without an effective policy. In the default mode, a keyed topic
+without a policy emits startup warning 4113. Use `TopicKeyPolicy.SubjectOnly` for per-user keys
+or register a policy that checks the requested key. Specify `WebSocketRoutePolicy.AnyAuthenticatedUser`
+when every authenticated caller may access the route and all of its keys.
+
 ```csharp
 using HostLoom;
 using HostLoom.AspNetCore.WebSockets;
@@ -236,6 +243,12 @@ positive lifetime is accepted, including values beyond the roughly 49.7 days a s
 wait; the gateway waits in chunks. Should the expiry timer itself fail, the session still runs its
 ordinary teardown and logs `WebSocketSessionExpiryFailed`.
 
+Register an `IWebSocketSessionRevalidator` and set `RevalidationInterval` for periodic checks
+of the handshake principal. Each check runs in its own service scope. Return false when a
+credential or permission has been revoked. The gateway closes the session with 1008 `revoked`,
+including its subscriptions. A failed check or one that exceeds the interval closes with 1011
+`revalidation_failed`. Credential expiry remains an independent deadline.
+
 `IWebSocketSessionDirectory` exposes read-only point-in-time session metadata and can filter by the
 configured `SubjectClaimType` on the primary authenticated identity. It does not expose credentials. Application logout and role-change
 handlers can use `IWebSocketSessionControl`:
@@ -436,8 +449,10 @@ Important limits are `MaximumMessageSize`, `MaximumQueuedBytesPerConnection`,
 `MaximumConcurrentSessions`, `MaximumSubscriptionsPerConnection`, `MaximumCreditPerSubscription`,
 `MaximumControlFramesPerSecond`, `MaximumRequestsPerSecond`, `SnapshotInitializationTimeout`,
 `MaximumSessionLifetime`, `CloseTimeout`, and `MaximumRequestTimeout`. `MaximumConcurrentSessions`
-is unset by default, preserving an unbounded session count; set a positive value to close sessions
-above the cap with 1008 `session_limit`. Defaults are conservative and should be load-tested with
+defaults to 10,000 per gateway. `MaximumSessionsPerSubject` defaults to 16 for an authenticated
+subject identified by `SubjectClaimType`. A session above either cap closes with 1008
+`session_limit` or `subject_session_limit`. Sessions without a subject count toward the global
+cap. Set either option to null to disable that cap. Load-test with
 the actual event size distribution and client population.
 
 ## Composition probe
@@ -527,12 +542,12 @@ required.
 | `hostloom.websocket.queue.bytes` | histogram / `By` | `hostloom.websocket.topic` | Encoded event-frame sizes accepted into the connection's bounded outbound budget; this is not current queue occupancy. |
 | `hostloom.websocket.session.duration` | histogram / `s` | `hostloom.websocket.close_reason` | Completed session lifetimes. |
 | `hostloom.websocket.faults` | counter / `{fault}` | `hostloom.websocket.fault.code` | Fault frames generated, whether or not the socket remains writable. |
-| `hostloom.websocket.handshake.rejected` | counter / `{rejection}` | `hostloom.websocket.reason` | Upgrade requests rejected inside the gateway handler. |
+| `hostloom.websocket.handshake.rejected` | counter / `{rejection}` | `hostloom.websocket.reason` | Upgrade and session admission rejections. |
 
 Drop reasons are bounded to `no_credit`, `message_too_large`, `queue_capacity`,
 `queue_unavailable`, and `subscription_stopped`. Handshake reasons are `unauthenticated`,
-`not_websocket`, `origin`, and `subprotocol`. Close reasons are normalized to `aborted`,
-`session_expired`, `server_shutdown`, `rate_limited`, `message_too_large`,
+`not_websocket`, `origin`, `subprotocol`, `session_limit`, and `subject_session_limit`. Close reasons are normalized to `aborted`,
+`session_expired`, `server_shutdown`, `revoked`, `revalidation_failed`, `rate_limited`, `message_too_large`,
 `invalid_message_type`, `invalid_payload`, `peer_closed`, `completed`, `internal_error`,
 `policy_violation`, `endpoint_unavailable`, or `other`; an application-supplied administrative close description is
 never used as a tag.
@@ -563,6 +578,8 @@ use cached `LoggerMessage` delegates.
 | `4110` / `WebSocketResponseTooLarge` | Warning | `SessionId`, `Operation`, `EncodedBytes`, `MaximumMessageSize` |
 | `4111` / `WebSocketCloseTimedOut` | Warning | `SessionId`, `TimeoutMilliseconds` |
 | `4112` / `WebSocketSessionFailed` | Error | `SessionId`, exception |
+| `4113` / `WebSocketKeyedTopicWithoutPolicy` | Warning | `Topic` |
+| `4114` / `WebSocketRevalidationFailed` | Error | `SessionId`, exception |
 
 Session close reasons use the same normalized vocabulary as
 `hostloom.websocket.session.duration`. Subscription-denial reasons are `topic_not_found`,

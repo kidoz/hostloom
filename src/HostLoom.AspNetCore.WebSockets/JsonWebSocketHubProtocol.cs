@@ -21,11 +21,13 @@ public sealed class JsonWebSocketHubProtocol : IWebSocketHubProtocol
 
     public WebSocketMessageType MessageType => WebSocketMessageType.Text;
 
-    public HubFrame Decode(ReadOnlySpan<byte> payload)
+    public HubFrame Decode(ReadOnlySpan<byte> payload) => DecodeMemory(payload.ToArray());
+
+    public HubFrame DecodeMemory(ReadOnlyMemory<byte> payload)
     {
         try
         {
-            using var document = JsonDocument.Parse(payload.ToArray(), new() { MaxDepth = 32 });
+            using var document = JsonDocument.Parse(payload, new() { MaxDepth = 32 });
             return JsonHubFrame.Parse(document.RootElement);
         }
         catch (JsonException exception)

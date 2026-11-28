@@ -16,6 +16,12 @@ public sealed class HostLoomWebSocketOptions
     /// <summary>Gets the exact origins accepted when <see cref="OriginMode"/> is AllowList.</summary>
     public IList<string> AllowedOrigins { get; } = [];
 
+    /// <summary>Policy applied to every operation or topic registered without its own policy.</summary>
+    public string? DefaultAuthorizationPolicy { get; set; }
+
+    /// <summary>Fail startup if any route has neither a route policy nor a gateway default.</summary>
+    public bool RequireExplicitAuthorization { get; set; }
+
     public int MaximumMessageSize { get; set; } = 64 * 1024;
 
     public int ReceiveBufferSize { get; set; } = 4 * 1024;
@@ -30,7 +36,13 @@ public sealed class HostLoomWebSocketOptions
     /// Gets or sets the maximum number of simultaneous gateway sessions. Null leaves the count
     /// unbounded. A session above the limit closes with 1008 <c>session_limit</c>.
     /// </summary>
-    public int? MaximumConcurrentSessions { get; set; }
+    public int? MaximumConcurrentSessions { get; set; } = 10_000;
+
+    /// <summary>Maximum active sessions with the same authenticated subject. Null disables this limit.</summary>
+    public int? MaximumSessionsPerSubject { get; set; } = 16;
+
+    /// <summary>Interval between application checks of an established session. Null disables periodic checks.</summary>
+    public TimeSpan? RevalidationInterval { get; set; }
 
     public int MaximumSubscriptionsPerConnection { get; set; } = 32;
 
@@ -95,6 +107,13 @@ public sealed class HostLoomWebSocketOptions
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumConcurrentRequestsPerConnection);
         if (MaximumConcurrentSessions is { } maximumSessions)
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSessions);
+        if (MaximumSessionsPerSubject is { } subjectLimit)
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(subjectLimit);
+        if (RevalidationInterval is { } interval)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(interval, TimerLimits.MaximumDelay);
+        }
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumSubscriptionsPerConnection);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumCreditPerSubscription);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumControlFramesPerSecond);

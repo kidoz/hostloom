@@ -36,6 +36,9 @@ internal sealed class WebSocketSessionRegistry(GatewayConfiguration? configurati
     private readonly ConcurrentDictionary<SubscriptionGroup, GroupState> _groups = [];
     private readonly Lock _groupsGate = new();
     private readonly ConcurrentDictionary<Guid, IWebSocketSessionHandle> _sessions = [];
+    private readonly Dictionary<string, HashSet<IWebSocketSessionHandle>> _bySubject = new(
+        StringComparer.Ordinal
+    );
     private readonly Lock _sessionsGate = new();
     private (WebSocketCloseStatus Status, string Reason)? _shutdown;
 
@@ -47,12 +50,13 @@ internal sealed class WebSocketSessionRegistry(GatewayConfiguration? configurati
     public IReadOnlyList<WebSocketSessionInfo> GetSessionsBySubject(string subject)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
-        return
-        [
-            .. _sessions
-                .Values.Select(static session => session.GetInfo())
-                .Where(info => string.Equals(info.Subject, subject, StringComparison.Ordinal)),
-        ];
+        return [.. SessionsFor(subject).Select(static session => session.GetInfo())];
+    }
+
+    private IWebSocketSessionHandle[] SessionsFor(string subject)
+    {
+        lock (_sessionsGate)
+            return _bySubject.TryGetValue(subject, out var sessions) ? [.. sessions] : [];
     }
 
     public async ValueTask<bool> DisconnectAsync(
@@ -80,11 +84,7 @@ internal sealed class WebSocketSessionRegistry(GatewayConfiguration? configurati
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         ValidateReason(reason);
-        var sessions = _sessions
-            .Values.Where(session =>
-                string.Equals(session.GetInfo().Subject, subject, StringComparison.Ordinal)
-            )
-            .ToArray();
+        var sessions = SessionsFor(subject);
         foreach (var session in sessions)
         {
             session.RequestDisconnect(WebSocketCloseStatus.PolicyViolation, reason);
@@ -101,7 +101,9 @@ internal sealed class WebSocketSessionRegistry(GatewayConfiguration? configurati
     /// at once. The web server keeps accepting upgrades until it stops and then waits for each of
     /// them, so a session accepted late must not hold that wait open until the shutdown timeout.
     /// </summary>
-    internal (WebSocketCloseStatus Status, string Reason)? Register(IWebSocketSessionHandle session)
+    internal (WebSocketCloseStatus Status, string Reason, bool Registered)? Register(
+        IWebSocketSessionHandle session
+    )
     {
         lock (_sessionsGate)
         {
@@ -109,7 +111,16 @@ internal sealed class WebSocketSessionRegistry(GatewayConfiguration? configurati
                 configuration?.Options.MaximumConcurrentSessions is { } maximum
                 && _sessions.Count >= maximum
             )
-                return (WebSocketCloseStatus.PolicyViolation, "session_limit");
+                return (WebSocketCloseStatus.PolicyViolation, "session_limit", false);
+            var subject = session.GetInfo().Subject;
+            HashSet<IWebSocketSessionHandle>? group = null;
+            if (
+                subject is not null
+                && _bySubject.TryGetValue(subject, out group)
+                && configuration?.Options.MaximumSessionsPerSubject is { } perSubject
+                && group.Count >= perSubject
+            )
+                return (WebSocketCloseStatus.PolicyViolation, "subject_session_limit", false);
             if (!_sessions.TryAdd(session.Id, session))
             {
                 throw new InvalidOperationException(
@@ -117,12 +128,33 @@ internal sealed class WebSocketSessionRegistry(GatewayConfiguration? configurati
                 );
             }
 
-            return _shutdown;
+            if (subject is not null)
+            {
+                if (group is null)
+                    _bySubject.Add(subject, group = []);
+                group.Add(session);
+            }
+            return _shutdown is { } shutdown ? (shutdown.Status, shutdown.Reason, true) : null;
         }
     }
 
-    internal void Unregister(IWebSocketSessionHandle session) =>
-        _sessions.TryRemove(new KeyValuePair<Guid, IWebSocketSessionHandle>(session.Id, session));
+    internal void Unregister(IWebSocketSessionHandle session)
+    {
+        lock (_sessionsGate)
+        {
+            if (
+                _sessions.TryRemove(
+                    new KeyValuePair<Guid, IWebSocketSessionHandle>(session.Id, session)
+                ) && session.GetInfo().Subject is { } subject
+            )
+            {
+                var group = _bySubject[subject];
+                group.Remove(session);
+                if (group.Count == 0)
+                    _bySubject.Remove(subject);
+            }
+        }
+    }
 
     /// <summary>
     /// Starts closing every registered session and every session registered from now on, without

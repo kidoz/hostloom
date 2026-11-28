@@ -193,6 +193,16 @@ internal static class WebSocketLog
             null
         );
 
+    private static readonly Action<ILogger, Guid, Exception?> RevalidationFailedMessage =
+        LoggerMessage.Define<Guid>(
+            LogLevel.Error,
+            WebSocketEvents.RevalidationFailed,
+            "Revalidation of WebSocket session {SessionId} failed."
+        );
+
+    public static void RevalidationFailed(ILogger logger, Guid sessionId, Exception exception) =>
+        RevalidationFailedMessage(logger, sessionId, exception);
+
     public static void HandshakeRejected(ILogger logger, string reason) =>
         HandshakeRejectedMessage(logger, reason, null);
 

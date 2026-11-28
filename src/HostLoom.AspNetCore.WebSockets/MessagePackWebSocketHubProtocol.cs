@@ -25,11 +25,13 @@ public sealed class MessagePackWebSocketHubProtocol : IWebSocketHubProtocol
 
     public WebSocketMessageType MessageType => WebSocketMessageType.Binary;
 
-    public HubFrame Decode(ReadOnlySpan<byte> payload)
+    public HubFrame Decode(ReadOnlySpan<byte> payload) => DecodeMemory(payload.ToArray());
+
+    public HubFrame DecodeMemory(ReadOnlyMemory<byte> payload)
     {
         try
         {
-            return MessagePackSerializer.Deserialize<HubFrame>(payload.ToArray(), SerializerOptions)
+            return MessagePackSerializer.Deserialize<HubFrame>(payload, SerializerOptions)
                 ?? throw new InvalidDataException("The MessagePack frame was null.");
         }
         catch (MessagePackSerializationException exception)

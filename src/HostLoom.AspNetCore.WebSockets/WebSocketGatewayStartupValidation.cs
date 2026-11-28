@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace HostLoom.AspNetCore.WebSockets;
 
@@ -11,11 +12,48 @@ namespace HostLoom.AspNetCore.WebSockets;
 /// </summary>
 internal sealed class WebSocketGatewayStartupValidation(
     GatewayConfiguration configuration,
-    IServiceScopeFactory scopeFactory
+    IServiceScopeFactory scopeFactory,
+    IServiceProviderIsService services,
+    ILogger<WebSocketGatewayStartupValidation> logger
 ) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        if (
+            configuration.Options.RevalidationInterval.HasValue
+            && !services.IsService(typeof(IWebSocketSessionRevalidator))
+        )
+            throw new InvalidOperationException(
+                "Register an IWebSocketSessionRevalidator when configuring RevalidationInterval."
+            );
+        var gateway = configuration.Describe();
+        foreach (
+            var topic in gateway.Topics.Where(static topic =>
+                topic.Keyed && topic.AuthorizationPolicy is null
+            )
+        )
+            logger.LogWarning(
+                WebSocketEvents.KeyedTopicWithoutPolicy,
+                "Keyed WebSocket topic {Topic} has no authorization policy. Subscribers may select any key.",
+                topic.Topic
+            );
+
+        if (configuration.Options.RequireExplicitAuthorization)
+        {
+            var missingPolicies = gateway
+                .Requests.Where(static r => r.AuthorizationPolicy is null)
+                .Select(static r => r.Operation)
+                .Concat(
+                    gateway
+                        .Topics.Where(static t => t.AuthorizationPolicy is null)
+                        .Select(static t => t.Topic)
+                )
+                .ToArray();
+            if (missingPolicies.Length > 0)
+                throw new InvalidOperationException(
+                    $"WebSocket routes require an authorization policy: {string.Join(", ", missingPolicies)}."
+                );
+        }
         var usages = configuration.GetAuthorizationPolicyUsages();
         if (usages.Count == 0)
         {

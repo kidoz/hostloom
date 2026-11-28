@@ -63,4 +63,13 @@ public static class WebSocketEvents
     /// <c>internal_error</c> instead of letting the exception escape.
     /// </summary>
     public static readonly EventId SessionFailed = new(4112, "WebSocketSessionFailed");
+
+    /// <summary>Warning: subscribers can choose any key on this configured topic.</summary>
+    public static readonly EventId KeyedTopicWithoutPolicy = new(
+        4113,
+        "WebSocketKeyedTopicWithoutPolicy"
+    );
+
+    /// <summary>Error: a session revalidation check failed and the gateway closed the session.</summary>
+    public static readonly EventId RevalidationFailed = new(4114, "WebSocketRevalidationFailed");
 }

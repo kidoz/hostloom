@@ -11,5 +11,8 @@ public interface IWebSocketHubProtocol
 
     HubFrame Decode(ReadOnlySpan<byte> payload);
 
+    /// <summary>Decodes a complete message held in stable memory. The span decoder supports existing codecs.</summary>
+    HubFrame DecodeMemory(ReadOnlyMemory<byte> payload) => Decode(payload.Span);
+
     byte[] Encode(HubFrame frame);
 }

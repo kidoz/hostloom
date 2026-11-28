@@ -20,3 +20,10 @@ public static class TopicKeyPolicy
         return string.IsNullOrWhiteSpace(subject) ? null : subject;
     }
 }
+
+/// <summary>Policies for deliberately unrestricted authenticated routes.</summary>
+public static class WebSocketRoutePolicy
+{
+    /// <summary>Allows any authenticated user to call the operation or observe any permitted topic key.</summary>
+    public const string AnyAuthenticatedUser = "HostLoom.WebSockets.AnyAuthenticatedUser";
+}

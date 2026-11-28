@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace HostLoom.AspNetCore.WebSockets;
@@ -9,7 +10,8 @@ internal sealed class WebSocketSessionFactory(
     WebSocketRequestRouter router,
     WebSocketSessionRegistry registry,
     TimeProvider timeProvider,
-    ILogger<WebSocketSession> logger
+    ILogger<WebSocketSession> logger,
+    IServiceScopeFactory scopeFactory
 )
 {
     public WebSocketSession Create(
@@ -42,7 +44,8 @@ internal sealed class WebSocketSessionFactory(
             connectedAt,
             expiresAt,
             subject,
-            logger
+            logger,
+            scopeFactory
         );
     }
 }

@@ -35,14 +35,19 @@ public static class ServiceCollectionExtensions
         hostLoom.Services.AddSingleton(configuration);
         hostLoom.Services.TryAddSingleton(new WebSocketGatewayProbe(configuration));
         hostLoom.Services.AddAuthorization(options =>
+        {
+            options.AddPolicy(
+                WebSocketRoutePolicy.AnyAuthenticatedUser,
+                policy => policy.RequireAuthenticatedUser()
+            );
             options.AddPolicy(
                 TopicKeyPolicy.SubjectOnly,
                 policy =>
                     policy
                         .RequireAuthenticatedUser()
                         .AddRequirements(new TopicKeySubjectRequirement())
-            )
-        );
+            );
+        });
         hostLoom.Services.AddLogging();
         hostLoom.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IWebSocketHubProtocol, JsonWebSocketHubProtocol>()

@@ -26,6 +26,13 @@ successful credential refresh before retry.
 
 ## Registration
 
+A gateway-wide `DefaultAuthorizationPolicy` applies to routes that omit their policy.
+An explicit route policy takes precedence. With `RequireExplicitAuthorization = true`,
+startup rejects any route without an effective policy. In the default mode, a keyed topic
+without a policy emits startup warning 4113. Use `TopicKeyPolicy.SubjectOnly` for per-user keys
+or register a policy that checks the requested key. Specify `WebSocketRoutePolicy.AnyAuthenticatedUser`
+when every authenticated caller may access the route and all of its keys.
+
 ```csharp
 HostLoomWebSocketBuilder AddWebSocketGateway(this HostLoomBuilder hostLoom,
     Action<HostLoomWebSocketOptions>? configure = null);
@@ -192,7 +199,9 @@ headers must be configured earlier in the middleware pipeline.
 | `MaximumQueuedBytesPerConnection` | 256 KiB |
 | `MaximumQueuedFramesPerConnection` | 512 |
 | `MaximumConcurrentRequestsPerConnection` | 8 |
-| `MaximumConcurrentSessions` | unset (unbounded) |
+| `MaximumConcurrentSessions` | 10,000 |
+| `MaximumSessionsPerSubject` | 16 |
+| `RevalidationInterval` | unset |
 | `MaximumSubscriptionsPerConnection` | 32 |
 | `MaximumCreditPerSubscription` | 1024 |
 | `MaximumControlFramesPerSecond` | 50 |
@@ -210,7 +219,10 @@ headers must be configured earlier in the middleware pipeline.
 All limits are validated at registration; the byte and frame bounds plus
 per-subscription credit are what keep a slow client from creating
 unbounded per-connection memory or work. A positive `MaximumConcurrentSessions` also bounds the
-whole gateway; a session above it closes with 1008 `session_limit` without entering the directory.
+whole gateway. A session above it closes with 1008 `session_limit` without entering the directory.
+The per-subject limit uses the same authenticated claim as the session directory. An excess
+session closes with 1008 `subject_session_limit`. A session without a subject counts toward
+the global limit. Set either option to null to disable that cap.
 `MaximumSessionLifetime` accepts any positive value; lifetimes beyond a single timer's range (about
 49.7 days) are waited in chunks.
 
@@ -226,6 +238,12 @@ upgrade. The default prefers `AuthenticationProperties.ExpiresUtc`, then the ear
 claim. The session is capped by `MaximumSessionLifetime` in either case and closes with 1008
 `session_expired` when the injected `TimeProvider` reaches that boundary. Register a replacement
 resolver before `AddWebSocketGateway` when the authentication system stores expiry elsewhere.
+
+Register an `IWebSocketSessionRevalidator` and set `RevalidationInterval` for periodic checks
+of the handshake principal. Each check runs in its own service scope. Return false when a
+credential or permission has been revoked. The gateway closes the session with 1008 `revoked`,
+including its subscriptions. A failed check or one that exceeds the interval closes with 1011
+`revalidation_failed`. Credential expiry remains an independent deadline.
 
 `IWebSocketSessionDirectory` provides `Count`, `GetSessions()`, and
 `GetSessionsBySubject(subject)`. Each `WebSocketSessionInfo` snapshot contains the `Guid` session
@@ -395,10 +413,10 @@ the framework's authorization metrics for that path.
 
 ## Structured logs
 
-`WebSocketEvents` publishes stable event ids `4100`–`4112` for session open and close,
+`WebSocketEvents` publishes stable event ids `4100`–`4114` for session open and close,
 subscription denial, slow-client abort, handshake rejection, operation failure, snapshot failure,
 snapshot stall, authorization failure, expiry-timer failure, oversized responses, close
-handshakes the peer did not answer in time, and unexpected session failures. Session close logs use the same normalized reason
+handshakes the peer did not answer in time, unexpected session failures, keyed topics without a policy, and revalidation errors. Session close logs use the same normalized reason
 vocabulary as the duration metric.
 
 Lifecycle entries carry a session id, protocol, optional configured subject, and bounded reason;

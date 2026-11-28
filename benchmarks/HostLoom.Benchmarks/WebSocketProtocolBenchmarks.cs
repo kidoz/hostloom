@@ -65,10 +65,10 @@ public class WebSocketProtocolDecodeBenchmarks
     }
 
     [Benchmark(Baseline = true)]
-    public HubFrame Json() => _json.Decode(_jsonPayload);
+    public HubFrame Json() => _json.DecodeMemory(_jsonPayload);
 
     [Benchmark]
-    public HubFrame MessagePack() => _messagePack.Decode(_messagePackPayload);
+    public HubFrame MessagePack() => _messagePack.DecodeMemory(_messagePackPayload);
 
     [Benchmark]
     public HubFrame Protobuf() => _protobuf.Decode(_protobufPayload);
