@@ -237,7 +237,7 @@ public sealed class DataGridCacheRecoveryTlsTests
         }
     }
 
-    private sealed class PollClock : TimeProvider
+    internal sealed class PollClock : TimeProvider
     {
         private readonly ManualTimeProvider _time = new();
         private readonly Channel<TimeSpan> _parked = Channel.CreateBounded<TimeSpan>(1);
@@ -259,5 +259,7 @@ public sealed class DataGridCacheRecoveryTlsTests
             _delay = await _parked.Reader.ReadAsync(token);
 
         internal void AdvanceToNextPoll() => _time.Advance(_delay);
+
+        internal void DiscardParkedPoll() => _parked.Reader.TryRead(out _);
     }
 }

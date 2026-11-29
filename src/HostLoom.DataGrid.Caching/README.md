@@ -55,3 +55,16 @@ semantics of a direct DataGrid read. This mode has no stale-grace fallback.
 
 The prototype is qualified only by the scoped tests in the local Linux TLS fixture.
 Production and Native AOT qualification are pending.
+
+### Replace a cache backend
+
+Stop accepting work for the profile and settle its in-flight calls before replacing
+the provider. To interrupt outstanding grid calls, the owner of a dedicated DataGrid
+client can call `Disable()`. That affects every call on that client. Await disposal of
+the old cache provider to join its invalidation subscription, then build the same named
+profile against the replacement store. The new profile starts with an empty L1.
+
+A write with an unknown outcome can already be committed on the original grid. Keep
+that outcome with the original operation and reconcile against the original grid or
+the application's authoritative data. The replacement starts with fresh calls for its
+own store, and can refill from the application's source of truth.
