@@ -2,6 +2,13 @@ using HostLoom.Actors;
 
 namespace HostLoom.Examples.Actors;
 
+internal enum CatalogBackend
+{
+    Unavailable,
+    Actor,
+    Semaphore,
+}
+
 internal sealed class RegionalCatalogOwner(
     ActorSystem system,
     string region,
@@ -11,12 +18,37 @@ internal sealed class RegionalCatalogOwner(
     TimeProvider clock
 )
 {
-    private RegionalCatalogClient? _client;
+    private sealed record Route(
+        RegionalCatalogClient Client,
+        ActorHandle<CatalogRequest, CatalogReply>? Actor,
+        CancellationToken Stopping
+    )
+    {
+        internal bool IsOpen =>
+            !Stopping.IsCancellationRequested && (Actor?.IsAdmissionOpen ?? true);
+    }
+
+    private Route? _route;
     private int _running;
 
+    internal CatalogBackend ServingBackend =>
+        Volatile.Read(ref _route) switch
+        {
+            { IsOpen: true, Actor: null } => CatalogBackend.Semaphore,
+            { IsOpen: true } => CatalogBackend.Actor,
+            _ => CatalogBackend.Unavailable,
+        };
+
     internal ValueTask<CatalogReply> SendAsync(CatalogRequest request, TimeSpan timeout) =>
-        Volatile.Read(ref _client)?.SendAsync(request, timeout)
-        ?? ValueTask.FromResult(new CatalogReply(CatalogStatus.Unavailable));
+        Volatile.Read(ref _route) is { IsOpen: true } route
+            ? route.Client.SendAsync(request, timeout)
+            : ValueTask.FromResult(new CatalogReply(CatalogStatus.Unavailable));
+
+    private void ClaimRegion()
+    {
+        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+            throw new InvalidOperationException("This region already has an owner running.");
+    }
 
     // A failed rebuild ends this run. The host can explicitly retry once the source is healthy.
     internal async Task RunAsync(
@@ -24,14 +56,15 @@ internal sealed class RegionalCatalogOwner(
         CancellationToken stopping
     )
     {
-        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
-            throw new InvalidOperationException("This region already has an owner running.");
+        ClaimRegion();
         try
         {
             while (!stopping.IsCancellationRequested)
             {
                 var handle = await system
-                    .SpawnAsync<CatalogRequest, CatalogReply>(() => RestoreAsync(stopping))
+                    .SpawnAsync<CatalogRequest, CatalogReply>(async () =>
+                        await RestoreAsync(stopping).ConfigureAwait(false)
+                    )
                     .ConfigureAwait(false);
 
                 using var registration = stopping.Register(() =>
@@ -42,8 +75,16 @@ internal sealed class RegionalCatalogOwner(
                     if (!stopping.IsCancellationRequested)
                     {
                         Volatile.Write(
-                            ref _client,
-                            RegionalCatalogClient.FromReference(handle.Ref, operationTimeout, clock)
+                            ref _route,
+                            new(
+                                RegionalCatalogClient.FromReference(
+                                    handle.Ref,
+                                    operationTimeout,
+                                    clock
+                                ),
+                                handle,
+                                stopping
+                            )
                         );
                         ready(handle);
                     }
@@ -59,7 +100,7 @@ internal sealed class RegionalCatalogOwner(
                 }
                 finally
                 {
-                    Volatile.Write(ref _client, null);
+                    Volatile.Write(ref _route, null);
                     if (!handle.Completion.IsCompleted)
                         await handle.StopAsync(CancellationToken.None).ConfigureAwait(false);
                 }
@@ -71,9 +112,36 @@ internal sealed class RegionalCatalogOwner(
         }
     }
 
-    private async ValueTask<IActor<CatalogRequest, CatalogReply>> RestoreAsync(
-        CancellationToken stopping
-    )
+    // The same claim covers construction, service and the final admitted turn for either backend.
+    internal async Task RunBaselineAsync(Action ready, CancellationToken stopping)
+    {
+        ClaimRegion();
+        try
+        {
+            var worker = await RestoreAsync(stopping).ConfigureAwait(false);
+            var baseline = new RegionalCatalogSemaphore(worker, operationTimeout, clock);
+            await using var owned = baseline.ConfigureAwait(false);
+            var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = stopping.Register(() => stop.TrySetResult());
+            stopping.ThrowIfCancellationRequested();
+            Volatile.Write(ref _route, new(baseline.Client, null, stopping));
+            try
+            {
+                ready();
+                await stop.Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                Volatile.Write(ref _route, null);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _running, 0);
+        }
+    }
+
+    private async ValueTask<RegionalCatalog> RestoreAsync(CancellationToken stopping)
     {
         var version = await currentVersion(region, stopping).ConfigureAwait(false);
         if (version < 1)

@@ -45,6 +45,9 @@ public sealed class ActorHandle<TMessage, TReply>
     internal ActorHandle(ActorCell<TMessage, TReply> cell) => _cell = cell;
 
     public IActorRef<TMessage, TReply> Ref => _cell;
+
+    /// <summary>Whether admission is open at the instant of observation. A send can still find the mailbox full.</summary>
+    public bool IsAdmissionOpen => _cell.IsAdmissionOpen;
     public Task Completion => _cell.Completion;
 
     public Task StopAsync(CancellationToken cancellationToken = default)

@@ -63,6 +63,14 @@ uv run --locked python -B scripts/test-catalog-recovery.py
 
 The fixture writes each immutable version file before atomically replacing `eu.current`. It waits for the first process to serve version 2, leaves an unpublished version 3 on disk, and kills that process. The fresh process must read version 2 from the manifest and return both items. The fixture uses a temporary directory on the same filesystem throughout the restart. [Process check](../../scripts/test-catalog-recovery.py)
 
+### Checking readiness and rolling back
+
+In the file-backed example (`--recover <directory>`), enter `ready` to see which implementation can serve the region: `Actor`, `Semaphore`, or `Unavailable`. For a service with several required regions, consider it ready when each required owner has a serving backend. The check reads the published route and the actor handle’s `IsAdmissionOpen` property without sending a message or reading the source. A ready actor can still return `Overloaded` on an individual request.
+
+Enter `metrics` to print the existing `HostLoom.Actors` meter’s cumulative counters for this process’s actor system. `hostloom.actors.full` counts full-mailbox refusals, `hostloom.actors.ask_timeouts` counts expired actor asks, and `hostloom.actors.faults` counts failed turns. A caller can also time out waiting for a shared catalog refresh before its underlying actor ask expires. The exported counters contain no region or request data. [Meter test](../../tests/HostLoom.Actors.Tests/ActorDiagnosticsTests.cs)
+
+Enter `rollback` to close the actor route and rebuild the semaphore worker from the current manifest. The command reports a wait exceeding five seconds and keeps waiting for cleanup. Only then can the semaphore worker claim the region and serve the reconstructed snapshot. A failed source read leaves the region unavailable. Restore the source and enter `rollback` again. The process check above exercises that retry. The generic-host test also expires a controlled stop deadline while a refresh holds the worker and verifies that the semaphore cannot start until the turn finishes. [Rollback tests](../../tests/HostLoom.Actors.Tests/CatalogRollbackTests.cs)
+
 ## Observability and sizing
 
 `ActorSystem.Snapshot` reads per-system counters without entering any mailbox. Population includes construction and disposal. Under concurrent activity each field is sampled independently. The `HostLoom.Actors` meter exposes population, queued and executing work, refused sends, discarded items, faults, caller timeouts, queue delay and turn duration. Histogram units are seconds. The instrument names and dimensions carry no message data or actor identifiers.

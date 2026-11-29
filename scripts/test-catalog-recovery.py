@@ -65,10 +65,38 @@ async def main() -> None:
         async with worker(directory) as second:
             await expect(second, b"eu 2 books, music")
             assert second.stdin is not None
+            second.stdin.write(b"ready\nmetrics\n")
+            await second.stdin.drain()
+            await expect(second, b"Actor")
+            assert second.stdout is not None
+            counts = {
+                (await asyncio.wait_for(second.stdout.readline(), timeout=10)).strip()
+                for _ in range(3)
+            }
+            if counts != {
+                b"hostloom.actors.full 0",
+                b"hostloom.actors.ask_timeouts 0",
+                b"hostloom.actors.faults 0",
+            }:
+                raise RuntimeError(f"Unexpected actor metrics: {counts!r}")
+            (directory / "eu.current").unlink()
+            second.stdin.write(b"rollback\nready\nread\nrefresh\n")
+            await second.stdin.drain()
+            for _ in range(4):
+                await expect(second, b"Unavailable")
+            publish(directory, 4, "music\n")
+            second.stdin.write(b"rollback\nready\nrollback\n")
+            await second.stdin.drain()
+            await expect(second, b"eu 4 music")
+            await expect(second, b"Semaphore")
+            await expect(second, b"eu 4 music")
             second.stdin.close()
             if await asyncio.wait_for(second.wait(), timeout=10) != 0:
                 raise RuntimeError("Replacement worker failed to shut down.")
     print("Cold restart recovered eu version 2 with books and music after the worker was killed.")
+    print(
+        "Rollback remained unavailable without a manifest and resumed on the semaphore at version 4."
+    )
 
 
 if __name__ == "__main__":

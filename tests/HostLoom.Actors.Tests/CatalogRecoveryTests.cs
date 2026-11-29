@@ -50,7 +50,19 @@ public sealed class CatalogRecoveryTests
 
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Token);
         await using var system = new ActorSystem(2, 2, Bound);
-        var peer = RegionalCatalogClient.Spawn(system, "us", LoadAsync, Bound, TimeProvider.System);
+        var peer = new RegionalCatalogOwner(
+            system,
+            "us",
+            (_, _) => ValueTask.FromResult(1),
+            LoadAsync,
+            Bound,
+            TimeProvider.System
+        );
+        var peerReady = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var peerLifetime = peer.RunAsync(_ => peerReady.SetResult(), stopping.Token);
+        await peerReady.Task.WaitAsync(Bound, Token);
         var owner = new RegionalCatalogOwner(
             system,
             "eu",
@@ -69,6 +81,7 @@ public sealed class CatalogRecoveryTests
         try
         {
             var original = await NextAsync();
+            Assert.Equal(CatalogBackend.Actor, owner.ServingBackend);
             Assert.Equal(1, (await owner.SendAsync(CatalogRequest.Read, Bound)).Snapshot?.Version);
             var started = owner.SendAsync(CatalogRequest.Refresh(2), Bound).AsTask();
             await active.Task.WaitAsync(Bound, Token);
@@ -82,6 +95,8 @@ public sealed class CatalogRecoveryTests
                 .WaitAsync(Bound, Token);
             await rebuilding.Task.WaitAsync(Bound, Token);
             Assert.Equal(2, system.Snapshot.Discarded);
+            Assert.Equal(CatalogBackend.Unavailable, owner.ServingBackend);
+            Assert.Equal(CatalogBackend.Actor, peer.ServingBackend);
             Assert.Equal(
                 new CatalogReply(CatalogStatus.Unavailable),
                 await owner.SendAsync(CatalogRequest.Read, Bound)
@@ -98,6 +113,8 @@ public sealed class CatalogRecoveryTests
             {
                 await Assert.ThrowsAsync<IOException>(() => lifetime).WaitAsync(Bound, Token);
                 Assert.Equal(1, system.Snapshot.Actors);
+                Assert.Equal(CatalogBackend.Unavailable, owner.ServingBackend);
+                Assert.Equal(CatalogBackend.Actor, peer.ServingBackend);
                 Assert.Equal(
                     new CatalogReply(CatalogStatus.Unavailable),
                     await owner.SendAsync(CatalogRequest.Read, Bound)
@@ -109,6 +126,7 @@ public sealed class CatalogRecoveryTests
                 lifetime = owner.RunAsync(Publish, stopping.Token);
             }
             var replacement = await NextAsync();
+            Assert.Equal(CatalogBackend.Actor, owner.ServingBackend);
             Assert.NotSame(original.Ref, replacement.Ref);
             Assert.Equal(ActorAdmission.Stopped, original.Ref.TryTell(CatalogRequest.Read));
             var result = await owner.SendAsync(CatalogRequest.Read, Bound);
@@ -124,6 +142,7 @@ public sealed class CatalogRecoveryTests
             fault.TrySetResult();
             resume.TrySetResult();
             await stopping.CancelAsync();
+            await peerLifetime.WaitAsync(Bound, Token);
         }
     }
 

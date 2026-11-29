@@ -1,5 +1,7 @@
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using HostLoom.Actors;
+using HostLoom.Examples.Actors;
 using Xunit;
 
 namespace HostLoom.Tests;
@@ -111,6 +113,26 @@ public sealed class ActorDiagnosticsTests
             timings
                 .Where(s => s.Instrument.Name == "hostloom.actors.turn_duration")
                 .Select(s => s.Seconds)
+        );
+        var failing = system.Spawn<int, int>(() =>
+            new ActorTestProbe<int, int>(0, Bound, value => value)
+        );
+        Assert.Equal(ActorAdmission.Accepted, failing.Ref.TryTell(1));
+        await Assert
+            .ThrowsAsync<ActorFaultException>(() => failing.Completion)
+            .WaitAsync(Bound, token);
+        using var exported = new StringWriter(CultureInfo.InvariantCulture);
+        RegionalCatalogMetrics.Write(exported);
+        Assert.Equal(
+            [
+                "hostloom.actors.ask_timeouts 1",
+                "hostloom.actors.faults 1",
+                "hostloom.actors.full 1",
+            ],
+            exported
+                .ToString()
+                .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+                .Order(StringComparer.Ordinal)
         );
     }
 

@@ -44,6 +44,15 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     public Task Completion => _completion.Task;
 
+    internal bool IsAdmissionOpen
+    {
+        get
+        {
+            lock (_gate)
+                return !_closed;
+        }
+    }
+
     internal void Start(IActor<TMessage, TReply> actor)
     {
         // The actor must not inherit a spawning request's AsyncLocal state.

@@ -7,7 +7,7 @@ namespace HostLoom.Benchmarks;
 internal sealed class CatalogRefreshWorkers : IAsyncDisposable
 {
     private readonly ActorSystem? _system;
-    private readonly List<SemaphoreSlim> _gates = [];
+    private readonly List<RegionalCatalogSemaphore> _baselines = [];
     private readonly Dictionary<string, RegionalCatalogClient> _clients = new(
         StringComparer.Ordinal
     );
@@ -35,48 +35,25 @@ internal sealed class CatalogRefreshWorkers : IAsyncDisposable
             }
             else
             {
-                var worker = new RegionalCatalog(region, source);
-                var gate = new SemaphoreSlim(1, 1);
-                _gates.Add(gate);
-                var client = new RegionalCatalogClient(
-                    (request, budget) =>
-                    {
-                        var turn = UnderGateAsync(gate, worker, request);
-                        observeSemaphoreTurn?.Invoke(turn);
-                        return new(turn.WaitAsync(budget, clock));
-                    },
+                var baseline = new RegionalCatalogSemaphore(
+                    new RegionalCatalog(region, source),
                     timeout,
-                    clock
+                    clock,
+                    observeSemaphoreTurn
                 );
-                _clients.Add(region, client);
+                _baselines.Add(baseline);
+                _clients.Add(region, baseline.Client);
             }
         }
     }
 
     internal RegionalCatalogClient this[string region] => _clients[region];
 
-    private static async Task<CatalogReply> UnderGateAsync(
-        SemaphoreSlim gate,
-        RegionalCatalog worker,
-        CatalogRequest request
-    )
-    {
-        await gate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            return await worker.ReceiveAsync(request, CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
     public async ValueTask DisposeAsync()
     {
         if (_system is not null)
             await _system.DisposeAsync().ConfigureAwait(false);
-        foreach (var gate in _gates)
-            gate.Dispose();
+        foreach (var baseline in _baselines)
+            await baseline.DisposeAsync().ConfigureAwait(false);
     }
 }
