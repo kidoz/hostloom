@@ -71,6 +71,14 @@ Enter `metrics` to print the existing `HostLoom.Actors` meter’s cumulative cou
 
 Enter `rollback` to close the actor route and rebuild the semaphore worker from the current manifest. The command reports a wait exceeding five seconds and keeps waiting for cleanup. Only then can the semaphore worker claim the region and serve the reconstructed snapshot. A failed source read leaves the region unavailable. Restore the source and enter `rollback` again. The process check above exercises that retry. The generic-host test also expires a controlled stop deadline while a refresh holds the worker and verifies that the semaphore cannot start until the turn finishes. [Rollback tests](../../tests/HostLoom.Actors.Tests/CatalogRollbackTests.cs)
 
+To time a catalog build on a target machine, run the fixture with one fresh process per observation:
+
+```sh
+uv run --locked python -B scripts/test-catalog-recovery.py --timing-runs 5
+```
+
+Use `--dll PATH` to select the built example assembly. Each local process starts with one idle region. The fixture publishes version 2, starts a monotonic timer immediately before sending `rollback`, and stops it after a separate `read` returns version 2 and both expected items. It then verifies that `ready` reports `Semaphore`. Standard output contains JSON with the elapsed milliseconds in run order, the platform, and the assembly SHA-256. Supply `--deadline-ms N` to compare every observation with a chosen deadline. Any overrun gives exit code 1. Without a deadline the comparison fields are null. Each expected protocol reply has a ten-second harness timeout. Deployment qualification also requires a read through the service’s actual ingress under its representative load.
+
 ## Observability and sizing
 
 `ActorSystem.Snapshot` reads per-system counters without entering any mailbox. Population includes construction and disposal. Under concurrent activity each field is sampled independently. The `HostLoom.Actors` meter exposes population, queued and executing work, refused sends, discarded items, faults, caller timeouts, queue delay and turn duration. Histogram units are seconds. The instrument names and dimensions carry no message data or actor identifiers.
