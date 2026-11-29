@@ -25,6 +25,12 @@ Applications using constructors can supply the store to `TieredCache`, which det
 committed invalidation channel. Set `L1.Enabled = false` for distributed-only use. That
 profile needs only the existing session, read and mutation grants.
 
+Register JSON metadata for the values each cache reads and writes. When the application
+changes its schema incompatibly, set a new `CachingOptions.PayloadVersion`. The namespace
+and payload version select both the stored key and its L1 evictions. A foreign envelope
+version or unreadable value yields a cache miss. A subsequent factory fill can replace
+the entry with the current schema.
+
 One subscription per store polls the map using the borrowed client. It waits one second
 between polls, sharing the client's connection and retry limits. L1 starts empty and
 becomes usable after the first complete page. Changed keys evict matching entries for

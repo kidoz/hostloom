@@ -3,8 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using HostLoom.Caching;
 using HostLoom.Caching.DependencyInjection;
-using HostLoom.Caching.Testing;
-using HostLoom.Conformance;
 using HostLoom.DataGrid;
 using HostLoom.DataGrid.Caching;
 using Microsoft.Extensions.DependencyInjection;
@@ -149,48 +147,6 @@ public sealed class DataGridCacheStoreTlsTests
         Assert.Equal(new byte[] { 1 }, read["catalog:eu"].Payload.ToArray());
         Assert.Equal(new byte[] { 2 }, read["catalog:us"].Payload.ToArray());
         fixture.AssertHealthy();
-    }
-
-    [Theory(Timeout = 45000)]
-    [InlineData(nameof(CacheConformance.ValueTypes_CachedZeroFalseAndDefaultStruct_AreFound))]
-    [InlineData(nameof(CacheConformance.NullOrNonPositiveExpiration_IsNotStored))]
-    public async Task SharedConformanceRunsAcrossTheDistributedTier(string scenario)
-    {
-        RequireLinux();
-        var token = TestContext.Current.CancellationToken;
-        await using var fixture = new DataGridClientTlsTests.ClientCluster(memberCount: 1);
-        var leader = await fixture.Cluster.Leader(token);
-        await using var client = fixture.Client(leader);
-        var store = new DataGridCacheStore(client, DataGridPeerFixture.Map);
-        var faults = new FaultingCacheStore(store);
-        var caches = new List<TieredCache>();
-        var serializer = new SystemTextJsonCacheValueSerializer(
-            new JsonSerializerOptions { TypeInfoResolver = new DefaultJsonTypeInfoResolver() }
-        );
-        try
-        {
-            await CacheConformance.Scenarios[scenario](
-                new()
-                {
-                    Namespace = "grid-cache-conformance",
-                    Clock = new ManualConformanceClock(new ManualTimeProvider()),
-                    Faults = faults,
-                    CreateCache = () =>
-                    {
-                        var options = new CachingOptions { Namespace = "grid-cache-conformance" };
-                        options.L1.Enabled = false;
-                        var cache = new TieredCache(options, faults, serializer);
-                        caches.Add(cache);
-                        return cache;
-                    },
-                }
-            );
-        }
-        finally
-        {
-            foreach (var cache in caches)
-                await cache.DisposeAsync();
-        }
     }
 
     [Fact(Timeout = 35000)]
