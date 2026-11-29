@@ -269,6 +269,10 @@ public sealed partial class TieredCache
             out var isNull,
             out var failure
         );
+        var canPromote =
+            _channel is not ICommittedCacheInvalidationChannel
+            || entry.RemainingTimeToLive is null
+            || entry.BackendExpiration.HasValue;
         switch (status)
         {
             case PayloadDecodeStatus.Ok when isNull:
@@ -279,26 +283,30 @@ public sealed partial class TieredCache
                     return CacheLookup.Miss<T>();
                 }
 
-                _tier.TryPromoteNull(
-                    generation,
-                    key,
-                    tags,
-                    LocalTimeToLive(entry, options, readStart),
-                    options?.EffectiveStaleGrace,
-                    readStart
-                );
+                if (canPromote)
+                    _tier.TryPromoteNull(
+                        generation,
+                        key,
+                        tags,
+                        LocalTimeToLive(entry, options, readStart),
+                        options?.EffectiveStaleGrace,
+                        readStart,
+                        entry.BackendExpiration
+                    );
                 return CacheLookup.Hit<T>(default, CacheTier.L2);
             case PayloadDecodeStatus.Ok when value is not null:
-                _tier.TryPromote(
-                    generation,
-                    key,
-                    tags,
-                    value,
-                    LocalTimeToLive(entry, options, readStart),
-                    entry.Payload.Length,
-                    options?.EffectiveStaleGrace,
-                    readStart
-                );
+                if (canPromote)
+                    _tier.TryPromote(
+                        generation,
+                        key,
+                        tags,
+                        value,
+                        LocalTimeToLive(entry, options, readStart),
+                        entry.Payload.Length,
+                        options?.EffectiveStaleGrace,
+                        readStart,
+                        entry.BackendExpiration
+                    );
                 return CacheLookup.Hit(value, CacheTier.L2);
             case PayloadDecodeStatus.VersionMismatch:
                 // Written by a newer or older deploy: a miss, and deliberately not an error.

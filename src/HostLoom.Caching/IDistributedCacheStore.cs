@@ -64,7 +64,11 @@ public interface ISlidingExpirationCacheStore
 public readonly record struct CacheStoreEntry(
     ReadOnlyMemory<byte> Payload,
     TimeSpan? RemainingTimeToLive
-);
+)
+{
+    /// <summary>The entry deadline on the same backend clock as its committed change feed, when supplied.</summary>
+    public DateTimeOffset? BackendExpiration { get; init; }
+}
 
 /// <summary>
 /// The backend contract behind the distributed tier. A store sees opaque, fully prefixed keys and

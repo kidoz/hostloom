@@ -28,6 +28,7 @@ public sealed class LocalCacheStore : IDisposable
     private readonly ITimer? _cleanup;
     private readonly Lock _mutation = new();
     private long _approximateBytes;
+    private long _backendTime;
 
     // Mutated with the entries under _mutation; avoids dictionary-wide Count locks per write.
     private int _count;
@@ -97,14 +98,15 @@ public sealed class LocalCacheStore : IDisposable
         if (_entries.TryGetValue(key, out var entry))
         {
             var now = _time.GetUtcNow().UtcTicks;
-            if (entry.ExpiresAt > now)
+            var backendExpired = entry.BackendExpiresAt <= Volatile.Read(ref _backendTime);
+            if (entry.ExpiresAt > now && !backendExpired)
             {
                 if (TryUnwrap(entry, now, out value))
                 {
                     return true;
                 }
             }
-            else if (entry.StaleUntil > now)
+            else if (entry.StaleUntil > now && !backendExpired)
             {
                 value = default;
                 return false;
@@ -128,7 +130,11 @@ public sealed class LocalCacheStore : IDisposable
         if (_entries.TryGetValue(key, out var entry))
         {
             var now = _time.GetUtcNow().UtcTicks;
-            if (entry.StaleUntil > now && TryUnwrap(entry, now, out value))
+            if (
+                entry.StaleUntil > now
+                && entry.BackendExpiresAt > Volatile.Read(ref _backendTime)
+                && TryUnwrap(entry, now, out value)
+            )
             {
                 stale = entry.ExpiresAt <= now;
                 return true;
@@ -288,9 +294,10 @@ public sealed class LocalCacheStore : IDisposable
     public void RemoveExpired()
     {
         var now = _time.GetUtcNow().UtcTicks;
+        var backendTime = Volatile.Read(ref _backendTime);
         foreach (var (key, entry) in _entries)
         {
-            if (entry.StaleUntil <= now)
+            if (entry.StaleUntil <= now || entry.BackendExpiresAt <= backendTime)
             {
                 Evict(key, entry);
             }
@@ -300,6 +307,31 @@ public sealed class LocalCacheStore : IDisposable
     /// <inheritdoc />
     public void Dispose() => _cleanup?.Dispose();
 
+    // Calls to advance the watermark and promote are serialized by the composing tier.
+    internal void AdvanceBackendTime(DateTimeOffset applied) =>
+        Volatile.Write(ref _backendTime, Math.Max(_backendTime, applied.UtcTicks));
+
+    internal void Promote(
+        string key,
+        object? value,
+        TimeSpan timeToLive,
+        IReadOnlyCollection<string>? tags,
+        long size,
+        TimeSpan? staleGrace,
+        long readStart,
+        DateTimeOffset? backendExpiration
+    ) =>
+        Write(
+            key,
+            value ?? NullSentinel,
+            timeToLive,
+            tags,
+            size,
+            staleGrace,
+            readStart,
+            backendExpiration?.UtcTicks ?? long.MaxValue
+        );
+
     private void Write(
         string key,
         object value,
@@ -307,11 +339,12 @@ public sealed class LocalCacheStore : IDisposable
         IReadOnlyCollection<string>? tags,
         long? size,
         TimeSpan? staleGrace,
-        long? notIfWrittenAfter = null
+        long? notIfWrittenAfter = null,
+        long backendExpiresAt = long.MaxValue
     )
     {
         timeToLive = ApplyJitter(timeToLive);
-        if (timeToLive <= TimeSpan.Zero)
+        if (timeToLive <= TimeSpan.Zero || backendExpiresAt <= Volatile.Read(ref _backendTime))
         {
             return;
         }
@@ -327,7 +360,8 @@ public sealed class LocalCacheStore : IDisposable
             now,
             size ?? 0,
             tags,
-            _time.GetTimestamp()
+            _time.GetTimestamp(),
+            backendExpiresAt
         );
         lock (_mutation)
         {
@@ -493,7 +527,8 @@ public sealed class LocalCacheStore : IDisposable
         long lastAccess,
         long size,
         IReadOnlyCollection<string>? tags,
-        long writtenAt
+        long writtenAt,
+        long backendExpiresAt = long.MaxValue
     )
     {
         public readonly object Value = value;
@@ -501,6 +536,7 @@ public sealed class LocalCacheStore : IDisposable
         public readonly long StaleUntil = staleUntil;
         public readonly long Size = size;
         public readonly long WrittenAt = writtenAt;
+        public readonly long BackendExpiresAt = backendExpiresAt;
         public long LastAccess = lastAccess;
         private readonly string[]? _tags = tags is { Count: > 0 } ? [.. tags] : null;
 

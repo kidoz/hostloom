@@ -73,7 +73,7 @@ public sealed class DataGridCacheStoreTlsTests
         await store.RemoveAsync(["catalog:eu", "catalog:none", "catalog:eu"], token);
         Assert.Null(await second.GetAsync("catalog:eu", token));
         Assert.Equal(new byte[] { 1, 2 }, read.Payload.ToArray());
-        Assert.Equal(CacheStoreCapabilities.None, store.Capabilities);
+        Assert.Equal(CacheStoreCapabilities.InvalidationChannel, store.Capabilities);
         Assert.Throws<NotSupportedException>(() =>
         {
             _ = store.RemoveByTagAsync("catalog", token);
@@ -243,4 +243,88 @@ public sealed class DataGridCacheStoreTlsTests
             OperatingSystem.IsLinux(),
             "DataGrid cache store conformance requires Linux TLS 1.3."
         );
+
+    [Fact(Timeout = 40000)]
+    public async Task NamedProfileL1FollowsCommittedWritesRemovalsAndGridExpiry()
+    {
+        RequireLinux();
+        var token = TestContext.Current.CancellationToken;
+        var gridTime = new DataGridSessionPressureTlsTests.LogicalClock();
+        await using var fixture = new DataGridClientTlsTests.ClientCluster(
+            timeProvider: gridTime,
+            memberCount: 1,
+            allowChangeObservation: true
+        );
+        var leader = await fixture.Cluster.Leader(token);
+        await using var writerClient = fixture.Client(leader, otherWriter: true);
+        await using var readerClient = fixture.Client(leader);
+        var writerStore = new DataGridCacheStore(writerClient, DataGridPeerFixture.Map, gridTime);
+        var readerStore = new DataGridCacheStore(readerClient, DataGridPeerFixture.Map);
+        var serializerOptions = new JsonSerializerOptions
+        {
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        };
+        var writerOptions = new CachingOptions { Namespace = "catalog" };
+        writerOptions.L1.Enabled = false;
+        await using var writer = new TieredCache(
+            writerOptions,
+            writerStore,
+            new SystemTextJsonCacheValueSerializer(serializerOptions)
+        );
+
+        const string profile = "catalog";
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton(profile, readerStore);
+        services
+            .AddHostLoomCaching(
+                profile,
+                options =>
+                {
+                    options.Namespace = "catalog";
+                    options.Invalidation.MaxPending = 1;
+                }
+            )
+            .UseStore<DataGridCacheStore>("DataGrid")
+            .UseSystemTextJson(serializerOptions);
+        await using var provider = services.BuildServiceProvider();
+        Assert.Same(
+            readerStore,
+            provider.GetRequiredKeyedService<ICacheInvalidationChannel>(profile)
+        );
+        var reader = provider.GetRequiredKeyedService<ICache>(profile);
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            _ = readerStore.SubscribeCommitted(_ => { });
+        });
+
+        var ttl = TimeSpan.FromMinutes(1);
+        var entry = new CacheEntryOptions(ttl);
+        await writer.SetAsync("eu", 1, entry, token);
+        await UntilAsync(reader, result => result.Tier == CacheTier.L1 && result.Value == 1, token);
+        await writer.SetAsync("eu", 2, entry, token);
+        await UntilAsync(reader, result => result.Tier == CacheTier.L1 && result.Value == 2, token);
+        await writer.RemoveAsync("eu", UnavailableBehavior.Throw, token);
+        await UntilAsync(reader, result => !result.Found && !result.Degraded, token);
+        await writer.SetAsync("eu", 3, entry, token);
+        await UntilAsync(reader, result => result.Tier == CacheTier.L1 && result.Value == 3, token);
+        gridTime.Advance(ttl);
+        await UntilAsync(reader, result => !result.Found && !result.Degraded, token);
+        fixture.AssertHealthy();
+    }
+
+    private static async Task UntilAsync(
+        ICache cache,
+        Func<CacheLookup<int>, bool> condition,
+        CancellationToken token
+    )
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        using var ticks = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+        do
+        {
+            if (condition(await cache.TryGetAsync<int>("eu", deadline.Token)))
+                return;
+        } while (await ticks.WaitForNextTickAsync(deadline.Token));
+    }
 }

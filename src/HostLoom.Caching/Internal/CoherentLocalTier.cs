@@ -32,6 +32,8 @@ internal sealed class CoherentLocalTier : IDisposable
     private readonly Lock _gate = new();
     private readonly long[] _generations = new long[GenerationStripes];
     private readonly long[] _tagGenerations = new long[GenerationStripes];
+    private readonly bool _usesCommittedFeed;
+    private bool _feedReady;
     private long _wholeGeneration;
     private long _tagGeneration;
 
@@ -42,9 +44,16 @@ internal sealed class CoherentLocalTier : IDisposable
     /// <param name="options">The in-process tier's bounds.</param>
     /// <param name="time">Clock for expiry.</param>
     /// <param name="logger">Where the tier reports its capacity clear.</param>
-    public CoherentLocalTier(CacheL1Options options, TimeProvider time, ILogger logger)
+    /// <param name="usesCommittedFeed">Whether local reads and promotions require a usable feed position.</param>
+    public CoherentLocalTier(
+        CacheL1Options options,
+        TimeProvider time,
+        ILogger logger,
+        bool usesCommittedFeed = false
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
+        _usesCommittedFeed = usesCommittedFeed;
         // The composing cache's maintenance timer owns the expired-entry sweep.
         _store = options.Enabled
             ? new LocalCacheStore(options, time, logger, sweepsExpired: false)
@@ -74,13 +83,21 @@ internal sealed class CoherentLocalTier : IDisposable
             return false;
         }
 
-        return _store.TryGet(key, out value);
+        if (!_usesCommittedFeed)
+            return _store.TryGet(key, out value);
+        lock (_gate)
+        {
+            if (_feedReady)
+                return _store.TryGet(key, out value);
+            value = default;
+            return false;
+        }
     }
 
     /// <summary>Reads <paramref name="key"/> accepting a stale copy; see <see cref="LocalCacheStore.TryGetWithinGrace{T}"/>.</summary>
     public bool TryGetWithinGrace<T>(string key, out T? value, out bool stale)
     {
-        if (_store is null)
+        if (_store is null || _usesCommittedFeed)
         {
             value = default;
             stale = false;
@@ -176,6 +193,12 @@ internal sealed class CoherentLocalTier : IDisposable
     {
         lock (_gate)
         {
+            if (_usesCommittedFeed)
+            {
+                // A read started during the write may have promoted the prior L2 value.
+                ApplyOwned(new([key], []));
+                return false;
+            }
             if (!IsCurrent(captured))
             {
                 return false;
@@ -198,6 +221,11 @@ internal sealed class CoherentLocalTier : IDisposable
     {
         lock (_gate)
         {
+            if (_usesCommittedFeed)
+            {
+                ApplyOwned(new([key], []));
+                return false;
+            }
             if (!IsCurrent(captured))
             {
                 return false;
@@ -222,24 +250,26 @@ internal sealed class CoherentLocalTier : IDisposable
         TimeSpan timeToLive,
         long size,
         TimeSpan? staleGrace,
-        long readStart
+        long readStart,
+        DateTimeOffset? backendExpiration = null
     )
     {
         lock (_gate)
         {
-            if (!MayPromote(captured, tags))
+            if ((_usesCommittedFeed && !_feedReady) || !MayPromote(captured, tags))
             {
                 return false;
             }
 
-            _store?.Set(
+            _store?.Promote(
                 key,
                 value,
                 timeToLive,
                 tags,
                 size,
-                staleGrace,
-                notIfWrittenAfter: readStart
+                _usesCommittedFeed ? null : staleGrace,
+                readStart,
+                backendExpiration
             );
             return true;
         }
@@ -253,17 +283,27 @@ internal sealed class CoherentLocalTier : IDisposable
         string[]? tags,
         TimeSpan timeToLive,
         TimeSpan? staleGrace,
-        long readStart
+        long readStart,
+        DateTimeOffset? backendExpiration = null
     )
     {
         lock (_gate)
         {
-            if (!MayPromote(captured, tags))
+            if ((_usesCommittedFeed && !_feedReady) || !MayPromote(captured, tags))
             {
                 return false;
             }
 
-            _store?.SetNull(key, timeToLive, tags, staleGrace, notIfWrittenAfter: readStart);
+            _store?.Promote(
+                key,
+                null,
+                timeToLive,
+                tags,
+                0,
+                _usesCommittedFeed ? null : staleGrace,
+                readStart,
+                backendExpiration
+            );
             return true;
         }
     }
@@ -278,6 +318,11 @@ internal sealed class CoherentLocalTier : IDisposable
     {
         lock (_gate)
         {
+            if (_usesCommittedFeed)
+            {
+                ApplyOwned(new(batch.Select(pair => pair.Key).ToArray(), []));
+                return false;
+            }
             if (captured.Whole != _wholeGeneration)
             {
                 return false;
@@ -328,42 +373,62 @@ internal sealed class CoherentLocalTier : IDisposable
     {
         lock (_gate)
         {
-            Interlocked.Increment(ref _wholeGeneration);
-            if (invalidation.FlushAll)
-            {
-                // A flush covers every key and every tag.
-                Interlocked.Increment(ref _tagGeneration);
-                for (var stripe = 0; stripe < GenerationStripes; stripe++)
-                {
-                    _generations[stripe]++;
-                    _tagGenerations[stripe]++;
-                }
+            ApplyOwned(invalidation);
+        }
+    }
 
-                _store?.Clear();
-                return;
+    public void ApplyCommitted(IReadOnlyList<string> keys, DateTimeOffset? appliedTime, bool reset)
+    {
+        lock (_gate)
+        {
+            var ready = appliedTime.HasValue;
+            if (reset || _feedReady != ready)
+                ApplyOwned(CacheInvalidation.Flush);
+            else if (ready && keys.Count > 0)
+                ApplyOwned(new(keys, []));
+            if (appliedTime is { } applied)
+                _store?.AdvanceBackendTime(applied);
+            _feedReady = ready;
+        }
+    }
+
+    private void ApplyOwned(CacheInvalidation invalidation)
+    {
+        Interlocked.Increment(ref _wholeGeneration);
+        if (invalidation.FlushAll)
+        {
+            // A flush covers every key and every tag.
+            Interlocked.Increment(ref _tagGeneration);
+            for (var stripe = 0; stripe < GenerationStripes; stripe++)
+            {
+                _generations[stripe]++;
+                _tagGenerations[stripe]++;
             }
 
-            foreach (var key in invalidation.Keys)
-            {
-                _generations[StripeOf(key)]++;
-            }
+            _store?.Clear();
+            return;
+        }
 
-            if (invalidation.Tags.Count > 0)
-            {
-                // The keys a tag covers are not known here; a fill declaring the tag notices its
-                // stripe move, and a distributed read notices the tag generation move.
-                Interlocked.Increment(ref _tagGeneration);
-                foreach (var tag in invalidation.Tags)
-                {
-                    _tagGenerations[TagStripeOf(tag)]++;
-                }
-            }
+        foreach (var key in invalidation.Keys)
+        {
+            _generations[StripeOf(key)]++;
+        }
 
-            _store?.Remove(invalidation.Keys);
+        if (invalidation.Tags.Count > 0)
+        {
+            // The keys a tag covers are not known here; a fill declaring the tag notices its
+            // stripe move, and a distributed read notices the tag generation move.
+            Interlocked.Increment(ref _tagGeneration);
             foreach (var tag in invalidation.Tags)
             {
-                _store?.RemoveByTag(tag);
+                _tagGenerations[TagStripeOf(tag)]++;
             }
+        }
+
+        _store?.Remove(invalidation.Keys);
+        foreach (var tag in invalidation.Tags)
+        {
+            _store?.RemoveByTag(tag);
         }
     }
 

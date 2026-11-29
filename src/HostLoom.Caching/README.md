@@ -83,6 +83,12 @@ which write the notification refers to. That fill is suppressed, or evicted if a
 so the next read may also come from L2. Once the notification has been applied, a subsequent
 read can populate L1 normally. Per-key generations would still need this same-key protection.
 
+Stores that implement `ICommittedCacheInvalidationChannel` apply ordered batches directly.
+The local tier serves after the feed establishes coverage, clears on a gap, and bypasses
+L1 while coverage is unavailable. Confirmed distributed reads supply the backend deadline
+for promotion. The feed's applied clock expires those entries, including cached nulls.
+The experimental DataGrid store uses this mode.
+
 ## Keys
 
 `CachingOptions.Namespace` is required and prefixes every key. Each kind of key has its own domain,

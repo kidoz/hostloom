@@ -40,6 +40,7 @@ public sealed partial class TieredCache : ICache, IAsyncDisposable
     private readonly string _versionSuffix;
     private readonly KeyValuePair<string, object?> _namespaceTag;
     private readonly IDisposable? _subscription;
+    private readonly IAsyncDisposable? _committedSubscription;
     private readonly Channel<CacheInvalidation>? _pending;
     private readonly Task? _invalidationLoop;
     private readonly CancellationTokenSource _disposal = new();
@@ -98,11 +99,21 @@ public sealed partial class TieredCache : ICache, IAsyncDisposable
         _store = store;
         _serializer = serializer;
         _channel = channel ?? store as ICacheInvalidationChannel;
+        if (_channel is ICommittedCacheInvalidationChannel && store is null)
+            throw new ArgumentException(
+                "A committed invalidation channel requires a distributed store.",
+                nameof(channel)
+            );
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<TieredCache>.Instance;
         // The maintenance timer below owns the expired-entry sweep, so the tier arms none of its
         // own; the tier reports its capacity clear through this cache's logger.
-        _tier = new CoherentLocalTier(options.L1, _time, _logger);
+        _tier = new CoherentLocalTier(
+            options.L1,
+            _time,
+            _logger,
+            _channel is ICommittedCacheInvalidationChannel
+        );
         _published = new PublishedInvalidationLog(_time, options.Invalidation);
         // Four guards per in-process entry bounds the single-flight map; beyond that idle guards
         // are reclaimed at once and further keys share striped guards.
@@ -124,7 +135,11 @@ public sealed partial class TieredCache : ICache, IAsyncDisposable
             options.Namespace
         );
 
-        if (_channel is not null && _tier.Enabled)
+        if (_tier.Enabled && _channel is ICommittedCacheInvalidationChannel committed)
+        {
+            _committedSubscription = committed.SubscribeCommitted(ApplyCommittedInvalidation);
+        }
+        else if (_channel is not null && _tier.Enabled)
         {
             _pending = Channel.CreateBounded<CacheInvalidation>(
                 new BoundedChannelOptions(options.Invalidation.MaxPending)
@@ -622,25 +637,32 @@ public sealed partial class TieredCache : ICache, IAsyncDisposable
 
         CachingDiagnostics.Unregister(this);
         _maintenance.Dispose();
-        _subscription?.Dispose();
-        _pending?.Writer.TryComplete();
-        await _disposal.CancelAsync().ConfigureAwait(false);
-        if (_invalidationLoop is not null)
+        try
         {
-            try
+            _subscription?.Dispose();
+            if (_committedSubscription is not null)
+                await _committedSubscription.DisposeAsync().ConfigureAwait(false);
+            _pending?.Writer.TryComplete();
+            await _disposal.CancelAsync().ConfigureAwait(false);
+            if (_invalidationLoop is not null)
             {
-                await _invalidationLoop.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected: the loop observes the disposal token.
+                try
+                {
+                    await _invalidationLoop.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected: the loop observes the disposal token.
+                }
             }
         }
-
-        _tier.Dispose();
-        _guard.Dispose();
-        _writes.Dispose();
-        _disposal.Dispose();
+        finally
+        {
+            _tier.Dispose();
+            _guard.Dispose();
+            _writes.Dispose();
+            _disposal.Dispose();
+        }
     }
 
     internal CacheDescription Describe(IReadOnlyList<string> warmups)

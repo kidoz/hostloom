@@ -22,7 +22,7 @@ public sealed partial class TieredCache
         CancellationToken cancellationToken
     )
     {
-        if (_channel is null)
+        if (_channel is null or ICommittedCacheInvalidationChannel)
         {
             return;
         }
@@ -63,6 +63,26 @@ public sealed partial class TieredCache
                 _options.Namespace
             );
         }
+    }
+
+    private void ApplyCommittedInvalidation(CommittedCacheInvalidation update)
+    {
+        var keys = new List<string>();
+        foreach (var stored in update.StoreKeys)
+        {
+            if (
+                stored.Length > _dataPrefix.Length + _versionSuffix.Length
+                && stored.StartsWith(_dataPrefix, StringComparison.Ordinal)
+                && stored.EndsWith(_versionSuffix, StringComparison.Ordinal)
+            )
+                keys.Add(
+                    stored.Substring(
+                        _dataPrefix.Length,
+                        stored.Length - _dataPrefix.Length - _versionSuffix.Length
+                    )
+                );
+        }
+        _tier.ApplyCommitted(keys, update.AppliedTime, update.Reset);
     }
 
     private void OnInvalidation(CacheInvalidation invalidation)

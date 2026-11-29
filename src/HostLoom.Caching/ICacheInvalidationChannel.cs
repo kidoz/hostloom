@@ -30,6 +30,8 @@ public sealed record CacheInvalidation(
 /// <remarks>
 /// Keys and tags travel unprefixed because a channel is scoped to one namespace. Delivery is
 /// best-effort; a lost message costs at most one in-process expiry.
+/// Store-driven channels can implement <see cref="ICommittedCacheInvalidationChannel"/> to
+/// follow committed changes and suspend the local tier when coverage is unavailable.
 /// </remarks>
 public interface ICacheInvalidationChannel
 {

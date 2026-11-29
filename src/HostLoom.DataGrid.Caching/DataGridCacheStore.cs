@@ -4,14 +4,16 @@ using HostLoom.DataGrid.Client;
 
 namespace HostLoom.DataGrid.Caching;
 
-/// <summary>An experimental L2 cache store bound to one configured DataGrid map.</summary>
-/// <remarks>The caller owns the client. Compose with the local cache tier disabled.</remarks>
+/// <summary>An experimental cache store and committed invalidation feed for one DataGrid map.</summary>
+/// <remarks>The caller owns the client. L1 requires the map's change observation grant.</remarks>
 [SuppressMessage(
     "Design",
     "CA1001:Types that own disposable fields should be disposable",
     Justification = "The semaphore is used only asynchronously and never creates a wait handle."
 )]
-public sealed class DataGridCacheStore : IDistributedCacheStore
+public sealed partial class DataGridCacheStore
+    : IDistributedCacheStore,
+        ICommittedCacheInvalidationChannel
 {
     // At most 15 maximum-size values plus their wire metadata fit in one read reply.
     /// <summary>The maximum number of keys in one bulk read.</summary>
@@ -39,7 +41,7 @@ public sealed class DataGridCacheStore : IDistributedCacheStore
         _time = timeProvider ?? TimeProvider.System;
     }
 
-    public CacheStoreCapabilities Capabilities => CacheStoreCapabilities.None;
+    public CacheStoreCapabilities Capabilities => CacheStoreCapabilities.InvalidationChannel;
 
     public async ValueTask<CacheStoreEntry?> GetAsync(
         string key,
@@ -48,7 +50,7 @@ public sealed class DataGridCacheStore : IDistributedCacheStore
     {
         var result = await ReadAsync([DataGridKey.FromUtf8(key)], cancellationToken)
             .ConfigureAwait(false);
-        return ToCacheEntry(result.GetItem(0));
+        return ToCacheEntry(result.GetItem(0), result.CapturedAt);
     }
 
     public async ValueTask<IReadOnlyDictionary<string, CacheStoreEntry>> GetManyAsync(
@@ -66,7 +68,7 @@ public sealed class DataGridCacheStore : IDistributedCacheStore
             )
             .ConfigureAwait(false);
         for (var index = 0; index < unique.Count; index++)
-            if (ToCacheEntry(result.GetItem(index)) is { } entry)
+            if (ToCacheEntry(result.GetItem(index), result.CapturedAt) is { } entry)
                 found.Add(unique[index], entry);
         return found;
     }
@@ -291,8 +293,25 @@ public sealed class DataGridCacheStore : IDistributedCacheStore
         _sequence = 0;
     }
 
-    private static CacheStoreEntry? ToCacheEntry(DataGridLocalEntry? entry) =>
-        entry is null ? null : new(entry.GetValue(), entry.RemainingTimeToLive);
+    private static CacheStoreEntry? ToCacheEntry(
+        DataGridLocalEntry? entry,
+        DataGridTimestamp capturedAt
+    )
+    {
+        if (entry is null)
+            return null;
+        var remaining = entry.RemainingTimeToLive;
+        var captured = new DateTimeOffset(capturedAt.UtcTicks, TimeSpan.Zero);
+        if (remaining is { } ttl && ttl > DateTimeOffset.MaxValue - captured)
+            throw new CacheStoreException(
+                CacheFailureKind.Other,
+                "Invalid DataGrid entry deadline."
+            );
+        return new(entry.GetValue(), remaining)
+        {
+            BackendExpiration = remaining is { } duration ? captured + duration : null,
+        };
+    }
 
     private static List<string> DistinctKeys(
         IReadOnlyCollection<string> keys,

@@ -91,8 +91,8 @@ Local compaction keeps it.
 Authenticated [client polls](../HostLoom.DataGrid.Client/README.md#poll-committed-changes)
 use the ordinary bounded client path and obtain a fresh leader barrier. The runtime captures
 the page and its applied index inside the same serialized commit turn. Each poll consumes
-its own barrier. Cache invalidation wiring is pending and the experimental DataGrid cache
-profile still uses L2 only.
+its own barrier. The [experimental cache store](../HostLoom.DataGrid.Caching/README.md)
+uses these pages for opt-in L1 invalidation.
 
 ## Admission and lifecycle
 

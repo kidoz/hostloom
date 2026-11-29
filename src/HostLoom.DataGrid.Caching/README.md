@@ -1,28 +1,41 @@
 # HostLoom.DataGrid.Caching
 
-Experimental, non-packable L2 store for an explicitly configured DataGrid map. The
+Experimental, non-packable cache store for an explicitly configured DataGrid map. The
 application supplies a [DataGrid client](../HostLoom.DataGrid.Client/README.md)
 whose principal may open sessions and read and mutate the selected map. The application
 owns and disposes the client.
 
 For a named cache profile, register the concrete store under the same key and select
-it with the existing cache builder. Keep the local cache tier disabled while committed
-cross-client invalidation is pending.
+it with the existing cache builder. When enabling L1, grant the principal
+`DataGridMapActions.ObserveChanges` on the selected map.
 
 ```csharp
 services.AddKeyedSingleton("catalog", new DataGridCacheStore(client, mapId));
 services.AddHostLoomCaching("catalog", options =>
     {
         options.Namespace = "catalog";
-        options.L1.Enabled = false;
+        options.L1.Enabled = true;
     })
     .UseStore<DataGridCacheStore>("DataGrid")
     .UseSystemTextJson(jsonOptions);
 ```
 
 `jsonOptions` comes from the application and can use a source-generated JSON context.
-Applications using constructors can supply the same store to `TieredCache` with
-`L1.Enabled = false`.
+Applications using constructors can supply the store to `TieredCache`, which detects its
+committed invalidation channel. Set `L1.Enabled = false` for distributed-only use. That
+profile needs only the existing session, read and mutation grants.
+
+One subscription per store polls the map using the borrowed client. It waits one second
+between polls, sharing the client's connection and retry limits. L1 starts empty and
+becomes usable after the first complete page. Changed keys evict matching entries for
+the namespace and payload version. A cursor gap flushes L1. A failed poll or a backlog
+flushes and suspends L1 until coverage resumes. Disposal cancels and joins the polling
+subscription. The application still owns the grid client.
+
+Only values confirmed by DataGrid reads populate L1. The local TTL remains capped by
+the returned remaining lifetime, and the latest poll's grid time expires entries at
+their backend deadline. L1 serves between polls and does not provide the strong-read
+semantics of a direct DataGrid read. This mode has no stale-grace fallback.
 
 - Fully prefixed keys use strict UTF-8, up to 1024 bytes. Values are opaque bytes up to
   64 KiB. A read returns the value and its remaining TTL from the same committed grid
@@ -36,8 +49,8 @@ Applications using constructors can supply the same store to `TieredCache` with
   eight active or waiting mutations. The SDK retries a request with its original
   logical identity. An uncertain failure ends local use of the session. A later
   operation can open a fresh session, and abandoned sessions expire on grid time.
-- Store capabilities are limited to the base operations. Tag mutation and sliding
-  expiration are unsupported. Retry and refusal outcomes map to the cache failure
+- The store exposes committed key invalidation. Tag mutation and sliding expiration
+  are unsupported. Retry and refusal outcomes map to the cache failure
   contract, and caller cancellation propagates with possible admission noted when known.
 
 The prototype is qualified only by the scoped tests in the local Linux TLS fixture.
