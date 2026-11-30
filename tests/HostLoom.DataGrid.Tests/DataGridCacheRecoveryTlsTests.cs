@@ -117,15 +117,100 @@ public sealed class DataGridCacheRecoveryTlsTests
         fixture.AssertHealthy();
     }
 
-    private static TieredCache Cache(DataGridClient client, TimeProvider clock, bool local)
+    [Fact(Timeout = 40000)]
+    public async Task LocalTierStaysBypassedUntilTheLastRetainedPage()
+    {
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux(),
+            "DataGrid cache recovery requires Linux TLS 1.3."
+        );
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DataGridClientTlsTests.ClientCluster(
+            memberCount: 1,
+            allowChangeObservation: true
+        );
+        var leader = await fixture.Cluster.Leader(token);
+        await using var writerClient = fixture.Client(leader, otherWriter: true);
+        var store = new DataGridCacheStore(writerClient, DataGridPeerFixture.Map);
+        await using var writer = Cache(store, local: false);
+        var entry = new CacheEntryOptions(Lifetime);
+        await writer.SetAsync("eu", 1, entry, token);
+        await writer.SetAsync("us", 10, entry, token);
+        await writer.SetAsync("ap", 100, entry, token);
+
+        var history = new DataGridClientHistory();
+        var clock = new PollClock();
+        await using var readerClient = fixture.Client(leader, history);
+        await using var reader = Cache(readerClient, clock, local: true);
+        var observer = new Observer(reader, clock, history);
+        var baseline = await observer.PollAsync(null, token);
+        Assert.False(baseline.Gap);
+        Assert.Empty(baseline.Changes);
+        await observer.ExpectRefillAsync("eu", 1, token);
+        await observer.ExpectRefillAsync("us", 10, token);
+        await observer.ExpectRefillAsync("ap", 100, token);
+
+        await writer.SetAsync("eu", 2, entry, token);
+        // Two full pages of map activity leave the us invalidation on the final page.
+        var batch = Enumerable
+            .Range(0, DataGridChangePage.MaxChanges)
+            .Select(i => new KeyValuePair<string, ReadOnlyMemory<byte>>(
+                $"catalog:feed:{i}",
+                new byte[] { 1 }
+            ))
+            .ToArray();
+        await store.SetManyAsync(batch, Lifetime, token);
+        await store.SetManyAsync(batch, Lifetime, token);
+        await writer.SetAsync("us", 20, entry, token);
+        await observer.ExpectAsync("us", 10, CacheTier.L1, token);
+
+        var first = await observer.PollAsync(baseline.Cursor, token);
+        AssertPage(first, baseline.Cursor, DataGridChangePage.MaxChanges, hasMore: true);
+        Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data:eu"), first.Changes[0].Key);
+        await observer.ExpectAsync("us", 20, CacheTier.L2, token);
+        await observer.ExpectAsync("us", 20, CacheTier.L2, token);
+        await observer.ExpectAsync("ap", 100, CacheTier.L2, token);
+
+        var second = await observer.PollAsync(first.Cursor, token);
+        AssertPage(second, first.Cursor, DataGridChangePage.MaxChanges, hasMore: true);
+        await observer.ExpectAsync("ap", 100, CacheTier.L2, token);
+        await observer.ExpectAsync("ap", 100, CacheTier.L2, token);
+
+        var last = await observer.PollAsync(second.Cursor, token);
+        AssertPage(last, second.Cursor, 2, hasMore: false);
+        Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data:us"), last.Changes[^1].Key);
+        await observer.ExpectRefillAsync("us", 20, token);
+        await observer.ExpectRefillAsync("ap", 100, token);
+
+        await writer.SetAsync("us", 30, entry, token);
+        var resumed = await observer.PollAsync(last.Cursor, token);
+        AssertPage(resumed, last.Cursor, 1, hasMore: false);
+        await observer.ExpectRefillAsync("us", 30, token);
+        await observer.ExpectAsync("ap", 100, CacheTier.L1, token);
+        fixture.AssertHealthy();
+    }
+
+    private static void AssertPage(
+        DataGridChangePage page,
+        DataGridChangeCursor previous,
+        int count,
+        bool hasMore
+    )
+    {
+        Assert.False(page.Gap);
+        Assert.Equal(hasMore, page.HasMore);
+        Assert.Equal(count, page.Changes.Count);
+        Assert.Equal(previous with { Sequence = previous.Sequence + count }, page.Cursor);
+    }
+
+    private static TieredCache Cache(DataGridClient client, TimeProvider clock, bool local) =>
+        Cache(new DataGridCacheStore(client, DataGridPeerFixture.Map, clock), local);
+
+    private static TieredCache Cache(DataGridCacheStore store, bool local)
     {
         var options = new CachingOptions { Namespace = "catalog" };
         options.L1.Enabled = local;
-        return new(
-            options,
-            new DataGridCacheStore(client, DataGridPeerFixture.Map, clock),
-            SystemTextJsonCacheValueSerializer.CreateReflectionBased()
-        );
+        return new(options, store, SystemTextJsonCacheValueSerializer.CreateReflectionBased());
     }
 
     private static async Task OverflowHistoryAsync(
