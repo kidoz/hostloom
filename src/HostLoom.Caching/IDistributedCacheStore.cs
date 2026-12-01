@@ -1,6 +1,6 @@
 namespace HostLoom.Caching;
 
-/// <summary>What a distributed store can do beyond get, set, and remove.</summary>
+/// <summary>Optional features and storage formats of a distributed store.</summary>
 [Flags]
 public enum CacheStoreCapabilities
 {
@@ -18,6 +18,13 @@ public enum CacheStoreCapabilities
 
     /// <summary>Generation-safe sliding renewal through <see cref="ISlidingExpirationCacheStore"/>.</summary>
     SlidingExpiration = 8,
+
+    /// <summary>
+    /// <see cref="TieredCache"/> uses separate versioned key domains for data, leases and tags,
+    /// with the payload version in its own field. The store should keep this flag stable and
+    /// decorators must forward it to preserve the physical key format.
+    /// </summary>
+    IsolatedPayloadVersions = 16,
 }
 
 /// <summary>The result of a conditional sliding-expiration renewal.</summary>

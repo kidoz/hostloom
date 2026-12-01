@@ -100,7 +100,7 @@ public sealed class DataGridCacheRecoveryTlsTests
             Assert.False(page.Gap);
             Assert.False(page.HasMore);
             Assert.Equal(
-                DataGridKey.FromUtf8("catalog:cache:data:eu"),
+                DataGridKey.FromUtf8("catalog:cache:data-v2::eu"),
                 Assert.Single(page.Changes).Key
             );
             Assert.Equal(resumed[index].Sequence + 1, page.Cursor.Sequence);
@@ -166,7 +166,7 @@ public sealed class DataGridCacheRecoveryTlsTests
 
         var first = await observer.PollAsync(baseline.Cursor, token);
         AssertPage(first, baseline.Cursor, DataGridChangePage.MaxChanges, hasMore: true);
-        Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data:eu"), first.Changes[0].Key);
+        Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data-v2::eu"), first.Changes[0].Key);
         await observer.ExpectAsync("us", 20, CacheTier.L2, token);
         await observer.ExpectAsync("us", 20, CacheTier.L2, token);
         await observer.ExpectAsync("ap", 100, CacheTier.L2, token);
@@ -178,7 +178,7 @@ public sealed class DataGridCacheRecoveryTlsTests
 
         var last = await observer.PollAsync(second.Cursor, token);
         AssertPage(last, second.Cursor, 2, hasMore: false);
-        Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data:us"), last.Changes[^1].Key);
+        Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data-v2::us"), last.Changes[^1].Key);
         await observer.ExpectRefillAsync("us", 20, token);
         await observer.ExpectRefillAsync("ap", 100, token);
 

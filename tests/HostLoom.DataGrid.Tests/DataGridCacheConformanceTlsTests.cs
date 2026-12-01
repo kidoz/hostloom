@@ -234,6 +234,142 @@ public sealed class DataGridCacheConformanceTlsTests
         cluster.AssertHealthy();
     }
 
+    [Fact(Timeout = 40000)]
+    public async Task MixedPayloadVersionsIsolateReadsRemovalsAndCommittedInvalidation()
+    {
+        RequireLinux();
+        var token = TestContext.Current.CancellationToken;
+        await using var cluster = new DataGridClientTlsTests.ClientCluster(
+            memberCount: 1,
+            allowChangeObservation: true
+        );
+        var leader = await cluster.Cluster.Leader(token);
+        await using var producer = cluster.Client(leader, otherWriter: true);
+        await using var versionedClient = cluster.Client(leader);
+        await using var unversionedClient = cluster.Client(leader);
+        var producerStore = new DataGridCacheStore(producer, DataGridPeerFixture.Map);
+        await using var versionedWriter = CreateDirectCache(producerStore, local: false, "v1");
+        await using var unversionedWriter = CreateDirectCache(producerStore, local: false);
+
+        const string versionedKey = "eu";
+        var unversionedKey = CacheKey.Versioned(versionedKey, "1");
+        const string legacyKey = "catalog:cache:data:eu:v1";
+        var entry = new CacheEntryOptions(Lifetime);
+        var legacyStore = new InMemoryDistributedCacheStore();
+        await using var legacy = CreateDirectCache(legacyStore, local: false, "v1");
+        await legacy.SetAsync(versionedKey, 99, entry, token);
+        var legacyPayload = Assert
+            .IsType<CacheStoreEntry>(await legacyStore.GetAsync(legacyKey, token))
+            .Payload;
+        await producerStore.SetAsync(legacyKey, legacyPayload, Lifetime, cancellationToken: token);
+
+        var versionedClock = new DataGridCacheRecoveryTlsTests.PollClock();
+        var unversionedClock = new DataGridCacheRecoveryTlsTests.PollClock();
+        const string unversionedProfile = "inventory";
+        var services = new ServiceCollection();
+        AddProfile(
+            services,
+            new DataGridCacheStore(versionedClient, DataGridPeerFixture.Map, versionedClock),
+            Profile,
+            Profile,
+            local: true,
+            "v1"
+        );
+        AddProfile(
+            services,
+            new DataGridCacheStore(unversionedClient, DataGridPeerFixture.Map, unversionedClock),
+            unversionedProfile,
+            Profile,
+            local: true
+        );
+        await using var provider = services.BuildServiceProvider();
+        var versioned = provider.GetRequiredKeyedService<ICache>(Profile);
+        var unversioned = provider.GetRequiredKeyedService<ICache>(unversionedProfile);
+        await versionedClock.WaitUntilParkedAsync(token);
+        await unversionedClock.WaitUntilParkedAsync(token);
+        Assert.Equal(
+            CacheLookup.Miss<int>(),
+            await versioned.TryGetAsync<int>(versionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Miss<int>(),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+
+        await versionedWriter.SetAsync(versionedKey, 12, entry, token);
+        Assert.Equal(
+            CacheLookup.Miss<int>(),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+        Assert.True(await unversionedWriter.SetIfAbsentAsync(unversionedKey, 34, entry, token));
+        await PollBothAsync();
+        Assert.Equal(
+            CacheLookup.Hit(12, CacheTier.L2),
+            await versioned.TryGetAsync<int>(versionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Hit(34, CacheTier.L2),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+
+        await producerStore.SetAsync(legacyKey, legacyPayload, Lifetime, cancellationToken: token);
+        await PollBothAsync();
+        Assert.Equal(
+            CacheLookup.Hit(12, CacheTier.L1),
+            await versioned.TryGetAsync<int>(versionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Hit(34, CacheTier.L1),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+
+        await unversionedWriter.RemoveAsync(unversionedKey, UnavailableBehavior.Throw, token);
+        await PollBothAsync();
+        Assert.Equal(
+            CacheLookup.Miss<int>(),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Hit(12, CacheTier.L1),
+            await versioned.TryGetAsync<int>(versionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Hit(12, CacheTier.L2),
+            await versionedWriter.TryGetAsync<int>(versionedKey, token)
+        );
+
+        await unversionedWriter.SetAsync(unversionedKey, 35, entry, token);
+        await PollBothAsync();
+        Assert.Equal(
+            CacheLookup.Hit(35, CacheTier.L2),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+        await versionedWriter.RemoveAsync(versionedKey, UnavailableBehavior.Throw, token);
+        await PollBothAsync();
+        Assert.Equal(
+            CacheLookup.Miss<int>(),
+            await versioned.TryGetAsync<int>(versionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Hit(35, CacheTier.L1),
+            await unversioned.TryGetAsync<int>(unversionedKey, token)
+        );
+        Assert.Equal(
+            CacheLookup.Hit(35, CacheTier.L2),
+            await unversionedWriter.TryGetAsync<int>(unversionedKey, token)
+        );
+        Assert.NotNull(await producerStore.GetAsync(legacyKey, token));
+        cluster.AssertHealthy();
+
+        async Task PollBothAsync()
+        {
+            versionedClock.AdvanceToNextPoll();
+            unversionedClock.AdvanceToNextPoll();
+            await versionedClock.WaitUntilParkedAsync(token);
+            await unversionedClock.WaitUntilParkedAsync(token);
+        }
+    }
+
     private static ICache CreateCache<TStore>(
         TStore store,
         bool named,
@@ -250,15 +386,24 @@ public sealed class DataGridCacheConformanceTlsTests
             owned.Add(provider);
             return provider.GetRequiredKeyedService<ICache>(Profile);
         }
-        var options = new CachingOptions { Namespace = Profile };
+        var cache = CreateDirectCache(store, local);
+        owned.Add(cache);
+        return cache;
+    }
+
+    private static TieredCache CreateDirectCache(
+        IDistributedCacheStore store,
+        bool local,
+        string? version = null
+    )
+    {
+        var options = new CachingOptions { Namespace = Profile, PayloadVersion = version };
         options.L1.Enabled = local;
-        var cache = new TieredCache(
+        return new TieredCache(
             options,
             store,
             new SystemTextJsonCacheValueSerializer(GridCacheJsonContext.Default.Options)
         );
-        owned.Add(cache);
-        return cache;
     }
 
     private static void AddProfile<TStore>(
@@ -287,9 +432,7 @@ public sealed class DataGridCacheConformanceTlsTests
     }
 
     private static string DataKey(string cacheNamespace, string key, string? version = null) =>
-        version is null
-            ? $"{cacheNamespace}:cache:data:{key}"
-            : $"{cacheNamespace}:cache:data:{key}:{version}";
+        $"{cacheNamespace}:cache:data-v2:{version}:{key}";
 
     private static void RequireLinux() =>
         Assert.SkipUnless(

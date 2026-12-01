@@ -41,7 +41,8 @@ public sealed partial class DataGridCacheStore
         _time = timeProvider ?? TimeProvider.System;
     }
 
-    public CacheStoreCapabilities Capabilities => CacheStoreCapabilities.InvalidationChannel;
+    public CacheStoreCapabilities Capabilities =>
+        CacheStoreCapabilities.InvalidationChannel | CacheStoreCapabilities.IsolatedPayloadVersions;
 
     public async ValueTask<CacheStoreEntry?> GetAsync(
         string key,

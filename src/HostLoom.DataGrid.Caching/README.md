@@ -31,6 +31,19 @@ and payload version select both the stored key and its L1 evictions. A foreign e
 version or unreadable value yields a cache miss. A subsequent factory fill can replace
 the entry with the current schema.
 
+Tiered-cache entries use `{namespace}:cache:data-v2:{version}:{key}`, with an empty
+version field for unversioned profiles. Stampede leases use the corresponding
+`cache:lease-v2` segment. This reserves disjoint addresses for `eu` at payload
+version `v1` and an unversioned `eu:v1` in the same namespace and map.
+
+When upgrading an earlier prototype profile, stop and drain its old instances before
+starting the updated clients. Both tiers start cold. Earlier cache entries and leases
+stay under their original addresses and expire on grid time. Refill from the
+application's source of truth. If the map has insufficient quota for both sets of
+entries during refill, select a fresh cache map for the cutover. The new addresses use
+three additional bytes for versioned keys and four for unversioned keys. Check any
+keys already close to the 1024-byte limit.
+
 One subscription per store polls the map using the borrowed client. It waits one second
 between polls, sharing the client's connection and retry limits. L1 starts empty and
 becomes usable after the first complete page. Changed keys evict matching entries for

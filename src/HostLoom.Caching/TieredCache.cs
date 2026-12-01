@@ -126,10 +126,21 @@ public sealed partial class TieredCache : ICache, IAsyncDisposable
             (int)Math.Clamp(4L * options.L1.MaxEntries, 1, int.MaxValue)
         );
         _throttle = new DegradedLogThrottle(_time, options.Diagnostics.DegradedLogInterval);
-        _dataPrefix = options.Namespace + DataSegment;
-        _leasePrefix = options.Namespace + LeaseSegment;
-        _tagPrefix = options.Namespace + TagSegment;
-        _versionSuffix = options.PayloadVersion is { } version ? ":" + version : "";
+        if (store?.Capabilities.HasFlag(CacheStoreCapabilities.IsolatedPayloadVersions) == true)
+        {
+            // A separate segment also excludes legacy entries whose trailing version was ambiguous.
+            _dataPrefix = $"{options.Namespace}:cache:data-v2:{options.PayloadVersion}:";
+            _leasePrefix = $"{options.Namespace}:cache:lease-v2:{options.PayloadVersion}:";
+            _tagPrefix = $"{options.Namespace}:cache:tag-v2:{options.PayloadVersion}:";
+            _versionSuffix = "";
+        }
+        else
+        {
+            _dataPrefix = options.Namespace + DataSegment;
+            _leasePrefix = options.Namespace + LeaseSegment;
+            _tagPrefix = options.Namespace + TagSegment;
+            _versionSuffix = options.PayloadVersion is { } version ? ":" + version : "";
+        }
         _namespaceTag = new KeyValuePair<string, object?>(
             CachingDiagnostics.NamespaceTag,
             options.Namespace

@@ -155,7 +155,7 @@ public sealed class DataGridCacheCutoverTlsTests
         var read = await verifier.ExecuteAsync(
             DataGridClientRequest.Read(
                 DataGridPeerFixture.Map,
-                [DataGridKey.FromUtf8($"{Profile}:cache:data:{UncertainKey}")]
+                [DataGridKey.FromUtf8($"{Profile}:cache:data-v2::{UncertainKey}")]
             ),
             token
         );

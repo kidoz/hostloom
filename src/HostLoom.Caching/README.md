@@ -110,6 +110,13 @@ is unkeyed, a low-entropy secret such as a password or PIN goes through
 store and shared by every instance of the service. `CacheKey.Versioned` appends a per-call-site
 schema version; `CachingOptions.PayloadVersion` bumps the whole cache.
 
+Use distinct namespaces for versioned and unversioned profiles sharing a store with the
+legacy key format. A logical key can otherwise end with the configured version suffix.
+Stores advertising `IsolatedPayloadVersions` use
+`{namespace}:cache:data-v2:{version}:{key}`, with an empty version field for unversioned
+profiles. Stampede leases and tag indexes use the same layout under their own segments.
+The experimental DataGrid store uses this format.
+
 The single-flight guard map is bounded to four guards per `Caching:L1:MaxEntries`: at that size
 idle guards are reclaimed at once rather than after `Caching:L1:GuardIdleTime`, and a key that
 still finds no room shares one of 256 striped guards, so memory follows in-flight callers rather

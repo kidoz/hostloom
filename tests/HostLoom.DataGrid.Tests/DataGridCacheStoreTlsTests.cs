@@ -71,7 +71,11 @@ public sealed class DataGridCacheStoreTlsTests
         await store.RemoveAsync(["catalog:eu", "catalog:none", "catalog:eu"], token);
         Assert.Null(await second.GetAsync("catalog:eu", token));
         Assert.Equal(new byte[] { 1, 2 }, read.Payload.ToArray());
-        Assert.Equal(CacheStoreCapabilities.InvalidationChannel, store.Capabilities);
+        Assert.Equal(
+            CacheStoreCapabilities.InvalidationChannel
+                | CacheStoreCapabilities.IsolatedPayloadVersions,
+            store.Capabilities
+        );
         Assert.Throws<NotSupportedException>(() =>
         {
             _ = store.RemoveByTagAsync("catalog", token);

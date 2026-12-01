@@ -44,8 +44,9 @@ public sealed partial class CachingOptions
     public long MaxPayloadBytes { get; set; } = 10 * 1024 * 1024;
 
     /// <summary>
-    /// Appended to the key segment of every cache entry, so a service bumps its whole payload
-    /// schema by changing one value.
+    /// Selects the payload schema for distributed cache entries. Stores using
+    /// <see cref="CacheStoreCapabilities.IsolatedPayloadVersions"/> use a separate version field
+    /// in the key. Other stores use a suffix on the consumer key.
     /// </summary>
     public string? PayloadVersion { get; set; }
 
