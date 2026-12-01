@@ -595,10 +595,11 @@ public sealed class DataGridClientTlsTests
             Action<int, DataGridStorageStep>? observe = null,
             TimeProvider? timeProvider = null,
             int memberCount = 3,
-            bool allowChangeObservation = false
+            bool allowChangeObservation = false,
+            int mapKeys = 1000
         )
         {
-            Peer = new(memberCount: memberCount);
+            Peer = new(mapKeys: mapKeys, memberCount: memberCount);
             _writer = Peer.Issue("catalog-writer.example", clientOnly: true);
             _reader = Peer.Issue("catalog-reader.example", clientOnly: true);
             _otherWriter = Peer.Issue("catalog-editor.example", clientOnly: true);

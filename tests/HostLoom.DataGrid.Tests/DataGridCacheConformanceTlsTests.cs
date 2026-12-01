@@ -406,7 +406,7 @@ public sealed class DataGridCacheConformanceTlsTests
         );
     }
 
-    private static void AddProfile<TStore>(
+    internal static void AddProfile<TStore>(
         ServiceCollection services,
         TStore store,
         string profile,

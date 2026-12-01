@@ -5,6 +5,7 @@ using HostLoom.Caching;
 using HostLoom.Caching.DependencyInjection;
 using HostLoom.DataGrid;
 using HostLoom.DataGrid.Caching;
+using HostLoom.DataGrid.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -151,6 +152,187 @@ public sealed class DataGridCacheStoreTlsTests
         Assert.Equal(new byte[] { 1 }, read["catalog:eu"].Payload.ToArray());
         Assert.Equal(new byte[] { 2 }, read["catalog:us"].Payload.ToArray());
         fixture.AssertHealthy();
+    }
+
+    [Fact(Timeout = 35000)]
+    public async Task CallerCanReuseWriteBufferWhileAnAdmittedRequestStillOwnsItsBytes()
+    {
+        RequireLinux();
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DataGridClientTlsTests.ClientCluster(memberCount: 1);
+        var leader = await fixture.Cluster.Leader(token);
+        var history = new DataGridClientHistory();
+        await using var client = fixture.Client(leader, history);
+        var store = new DataGridCacheStore(client, DataGridPeerFixture.Map);
+        var ttl = TimeSpan.FromMinutes(1);
+        await store.SetAsync("catalog:seed", new byte[] { 1 }, ttl, cancellationToken: token);
+
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var applied = new TaskCompletionSource<DataGridClientReply>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var retainedKey = DataGridKey.FromUtf8("catalog:eu");
+        fixture.Override = async (runtime, request, cancellation) =>
+        {
+            if (
+                request.Mutation is not { } mutation
+                || !mutation.GetItem(0).Key.Equals(retainedKey)
+            )
+                return await runtime.ExecuteAsync(
+                    DataGridPeerFixture.Principal,
+                    request,
+                    cancellation
+                );
+            received.TrySetResult();
+            await release.Task.WaitAsync(cancellation);
+            var reply = await runtime.ExecuteAsync(
+                DataGridPeerFixture.Principal,
+                request,
+                cancellation
+            );
+            applied.TrySetResult(reply);
+            return reply;
+        };
+
+        byte[] buffer = [2, 3];
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var pending = store
+            .SetAsync("catalog:eu", buffer, ttl, cancellationToken: caller.Token)
+            .AsTask();
+        try
+        {
+            await received.Task.WaitAsync(token);
+            Assert.False(pending.IsCompleted);
+            await caller.CancelAsync();
+            var canceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            Assert.Equal(caller.Token, canceled.CancellationToken);
+            Assert.False(applied.Task.IsCompleted);
+            buffer.AsSpan().Fill(9);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        var committed = await applied.Task.WaitAsync(token);
+        Assert.Null(committed.Failure);
+        Assert.Equal(DataGridMutationStatus.Stored, committed.Result!.GetItem(0).Status);
+        await store.SetAsync("catalog:us", buffer, ttl, cancellationToken: token);
+        var writes = history
+            .GetOperations()
+            .Where(item => item.Request.Mutation is not null)
+            .ToArray();
+        Assert.Equal(3, writes.Length);
+        Assert.Equal(writes[0].Request.SessionNumber, writes[1].Request.SessionNumber);
+        Assert.NotEqual(writes[1].Request.SessionNumber, writes[2].Request.SessionNumber);
+        Assert.Equal(1UL, writes[2].Request.RequestNumber);
+        var outcome = Assert.IsType<DataGridClientOutcome>(writes[1].Outcome);
+        Assert.Equal(DataGridClientFailureCode.OutcomeUnknown, outcome.Reply.Failure!.Code);
+        Assert.True(outcome.MayHaveBeenAdmitted);
+        var attempt = Assert.Single(outcome.Attempts);
+        Assert.True(attempt.RequestSubmitted);
+        Assert.Null(attempt.Reply);
+        var entries = await store.GetManyAsync(["catalog:eu", "catalog:us"], token);
+        Assert.Equal(new byte[] { 2, 3 }, entries["catalog:eu"].Payload.ToArray());
+        Assert.Equal(new byte[] { 9, 9 }, entries["catalog:us"].Payload.ToArray());
+        fixture.AssertHealthy();
+    }
+
+    [Fact(Timeout = 35000)]
+    public async Task BatchPreflightAndCommittedItemRejectionHaveDistinctEffects()
+    {
+        RequireLinux();
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DataGridClientTlsTests.ClientCluster(
+            memberCount: 1,
+            mapKeys: 2
+        );
+        var leader = await fixture.Cluster.Leader(token);
+        var history = new DataGridClientHistory();
+        await using var client = fixture.Client(leader, history);
+        var store = new DataGridCacheStore(client, DataGridPeerFixture.Map);
+        var ttl = TimeSpan.FromMinutes(1);
+        var keys = Enumerable
+            .Range(0, DataGridMutationCommand.MaxItemCount + 1)
+            .Select(index => $"catalog:{index}")
+            .ToArray();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            store.RemoveAsync(keys, token).AsTask()
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            store
+                .SetManyAsync(
+                    keys.Select(key => Entry(key, new byte[] { 1 })).ToArray(),
+                    ttl,
+                    token
+                )
+                .AsTask()
+        );
+        var maximumValue = new byte[DataGridMutationItem.MaxValueByteCount];
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store
+                .SetManyAsync(
+                    keys.Take(16).Select(key => Entry(key, maximumValue)).ToArray(),
+                    ttl,
+                    token
+                )
+                .AsTask()
+        );
+        Assert.Empty(history.GetOperations());
+
+        await store.SetAsync("catalog:eu", new byte[] { 1 }, ttl, cancellationToken: token);
+        var failure = await Assert.ThrowsAsync<CacheStoreException>(() =>
+            store
+                .SetManyAsync(
+                    [
+                        Entry("catalog:us", new byte[] { 2 }),
+                        Entry("catalog:ap", new byte[] { 3 }),
+                        Entry("catalog:eu", new byte[] { 4 }),
+                    ],
+                    ttl,
+                    token
+                )
+                .AsTask()
+        );
+        Assert.Equal(CacheFailureKind.Other, failure.Kind);
+        Assert.Contains("item 1", failure.Message, StringComparison.Ordinal);
+        var batch = Assert.Single(
+            history.GetOperations(),
+            item => item.Request.Mutation?.ItemCount == 3
+        );
+        var result = Assert.IsType<DataGridApplyResult>(batch.Outcome!.Reply.Result);
+        Assert.Equal(DataGridMutationStatus.Stored, result.GetItem(0).Status);
+        Assert.Equal(DataGridMutationStatus.CapacityExceeded, result.GetItem(1).Status);
+        Assert.Equal(DataGridMutationStatus.Stored, result.GetItem(2).Status);
+        Assert.Single(batch.Outcome.Attempts);
+
+        var partial = await store.GetManyAsync(["catalog:eu", "catalog:us", "catalog:ap"], token);
+        Assert.Equal(2, partial.Count);
+        Assert.Equal(new byte[] { 4 }, partial["catalog:eu"].Payload.ToArray());
+        Assert.Equal(new byte[] { 2 }, partial["catalog:us"].Payload.ToArray());
+        await store.RemoveAsync(["catalog:us", "catalog:ap"], token);
+        Assert.True(
+            await store.SetIfAbsentAsync(
+                "catalog:ap",
+                new byte[] { 5 },
+                ttl,
+                cancellationToken: token
+            )
+        );
+        var following = history
+            .GetOperations()
+            .Where(item => item.Request.RequestNumber > batch.Request.RequestNumber)
+            .ToArray();
+        Assert.Equal(2, following.Length);
+        Assert.All(
+            following,
+            item => Assert.Equal(batch.Request.SessionNumber, item.Request.SessionNumber)
+        );
+        fixture.AssertHealthy();
+
+        static KeyValuePair<string, ReadOnlyMemory<byte>> Entry(string key, byte[] payload) =>
+            new(key, payload);
     }
 
     [Fact(Timeout = 35000)]
