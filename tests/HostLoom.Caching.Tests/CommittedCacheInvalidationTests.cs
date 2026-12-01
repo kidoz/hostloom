@@ -1,4 +1,6 @@
+using System.Diagnostics.Metrics;
 using HostLoom.Caching;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Xunit;
 
@@ -10,6 +12,97 @@ public sealed class CommittedCacheInvalidationTests
     private const string DataKey = "catalog:cache:data:eu:v1";
     private static readonly DateTimeOffset BackendTime = DateTimeOffset.UnixEpoch;
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
+    [Fact]
+    public async Task CommittedResetsAndCoverageTransitionsReportExactlyOneFlush()
+    {
+        const string cacheNamespace = "committed-flush";
+        var namespaceTag = new KeyValuePair<string, object?>(
+            "hostloom.cache.namespace",
+            cacheNamespace
+        );
+        var measurements = new List<(long Value, KeyValuePair<string, object?>[] Tags)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (
+                instrument.Meter.Name == CachingDiagnostics.MeterName
+                && instrument.Name == "hostloom.cache.invalidations"
+            )
+                meterListener.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, tags, _) =>
+            {
+                foreach (var tag in tags)
+                {
+                    if (tag.Equals(namespaceTag))
+                    {
+                        measurements.Add((value, tags.ToArray()));
+                        break;
+                    }
+                }
+            }
+        );
+        listener.Start();
+        var logger = new RecordingLogger<TieredCache>();
+        await using var feed = new ControlledChannel();
+        await using var cache = new TieredCache(
+            new CachingOptions { Namespace = cacheNamespace },
+            new InMemoryDistributedCacheStore(),
+            SystemTextJsonCacheValueSerializer.CreateReflectionBased(),
+            feed,
+            logger: logger
+        );
+
+        SendAndExpectFlushes([], null, 0);
+        SendAndExpectFlushes([], BackendTime, 1);
+        SendAndExpectFlushes([], BackendTime, 1);
+        SendAndExpectFlushes(["committed-flush:cache:data:eu"], BackendTime, 1);
+        SendAndExpectFlushes([], BackendTime, 2, reset: true);
+        SendAndExpectFlushes([], null, 3);
+        SendAndExpectFlushes([], null, 3);
+        SendAndExpectFlushes([], BackendTime, 4);
+        SendAndExpectFlushes([], BackendTime, 4);
+        SendAndExpectFlushes([], null, 5);
+        SendAndExpectFlushes([], BackendTime, 6, reset: true);
+
+        Assert.All(
+            measurements,
+            measurement =>
+            {
+                Assert.Equal(1, measurement.Value);
+                Assert.Equal(2, measurement.Tags.Length);
+                Assert.Contains(namespaceTag, measurement.Tags);
+                Assert.Contains(
+                    new KeyValuePair<string, object?>("hostloom.cache.direction", "flushed"),
+                    measurement.Tags
+                );
+            }
+        );
+        Assert.All(
+            logger.Entries,
+            entry =>
+            {
+                Assert.Equal(1007, entry.Event.Id);
+                Assert.Equal("CacheL1Flushed", entry.Event.Name);
+                Assert.Equal(LogLevel.Information, entry.Level);
+                Assert.Contains(cacheNamespace, entry.Message, StringComparison.Ordinal);
+            }
+        );
+
+        void SendAndExpectFlushes(
+            IReadOnlyList<string> keys,
+            DateTimeOffset? time,
+            int count,
+            bool reset = false
+        )
+        {
+            feed.Send(keys, time, reset);
+            Assert.Equal(count, measurements.Count);
+            Assert.Equal(count, logger.Entries.Count);
+        }
+    }
 
     [Fact]
     public async Task BaselineAndBackendWatermarkControlLocalHits()

@@ -377,18 +377,21 @@ internal sealed class CoherentLocalTier : IDisposable
         }
     }
 
-    public void ApplyCommitted(IReadOnlyList<string> keys, DateTimeOffset? appliedTime, bool reset)
+    /// <summary>Applies an ordered page and returns whether it cleared the whole tier.</summary>
+    public bool ApplyCommitted(IReadOnlyList<string> keys, DateTimeOffset? appliedTime, bool reset)
     {
         lock (_gate)
         {
             var ready = appliedTime.HasValue;
-            if (reset || _feedReady != ready)
+            var flushed = reset || _feedReady != ready;
+            if (flushed)
                 ApplyOwned(CacheInvalidation.Flush);
             else if (ready && keys.Count > 0)
                 ApplyOwned(new(keys, []));
             if (appliedTime is { } applied)
                 _store?.AdvanceBackendTime(applied);
             _feedReady = ready;
+            return flushed;
         }
     }
 

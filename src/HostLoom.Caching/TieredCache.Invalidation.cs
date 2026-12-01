@@ -82,7 +82,8 @@ public sealed partial class TieredCache
                     )
                 );
         }
-        _tier.ApplyCommitted(keys, update.AppliedTime, update.Reset);
+        if (_tier.ApplyCommitted(keys, update.AppliedTime, update.Reset))
+            ReportInvalidationFlush();
     }
 
     private void OnInvalidation(CacheInvalidation invalidation)
@@ -111,6 +112,23 @@ public sealed partial class TieredCache
         }
     }
 
+    private void ReportInvalidationFlush()
+    {
+        CachingDiagnostics.Invalidations.Add(
+            1,
+            _namespaceTag,
+            new KeyValuePair<string, object?>(CachingDiagnostics.DirectionTag, "flushed")
+        );
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            _logger.LogInformation(
+                new EventId(1007, "CacheL1Flushed"),
+                "In-process tier of namespace '{Namespace}' was cleared by an invalidation flush; entries refill from the distributed tier and factories.",
+                _options.Namespace
+            );
+        }
+    }
+
     private async Task ApplyInvalidationsAsync(CancellationToken cancellationToken)
     {
         await foreach (
@@ -134,20 +152,7 @@ public sealed partial class TieredCache
             _tier.Apply(invalidation);
             if (invalidation.FlushAll)
             {
-                CachingDiagnostics.Invalidations.Add(
-                    1,
-                    _namespaceTag,
-                    new KeyValuePair<string, object?>(CachingDiagnostics.DirectionTag, "flushed")
-                );
-                if (_logger.IsEnabled(LogLevel.Information))
-                {
-                    _logger.LogInformation(
-                        new EventId(1007, "CacheL1Flushed"),
-                        "In-process tier of namespace '{Namespace}' was cleared by an invalidation flush; entries refill from the distributed tier and factories.",
-                        _options.Namespace
-                    );
-                }
-
+                ReportInvalidationFlush();
                 continue;
             }
 

@@ -5,6 +5,7 @@ using HostLoom.DataGrid;
 using HostLoom.DataGrid.Caching;
 using HostLoom.DataGrid.Client;
 using HostLoom.DataGrid.Runtime;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace HostLoom.Tests;
@@ -42,12 +43,14 @@ public sealed class DataGridCacheRecoveryTlsTests
         var secondClock = new PollClock();
         await using var firstClient = fixture.Client(originalLeader, firstHistory);
         await using var secondClient = fixture.Client(originalLeader, secondHistory);
-        await using var first = Cache(firstClient, firstClock, local: true);
-        await using var second = Cache(secondClient, secondClock, local: true);
+        var firstLogger = new RecordingLogger<TieredCache>();
+        var secondLogger = new RecordingLogger<TieredCache>();
+        await using var first = Cache(firstClient, firstClock, local: true, firstLogger);
+        await using var second = Cache(secondClient, secondClock, local: true, secondLogger);
         var observers = new[]
         {
-            new Observer(first, firstClock, firstHistory),
-            new Observer(second, secondClock, secondHistory),
+            new Observer(first, firstClock, firstHistory, firstLogger),
+            new Observer(second, secondClock, secondHistory, secondLogger),
         };
         var initial = new DataGridChangeCursor[observers.Length];
         foreach (var (observer, index) in observers.Select((observer, index) => (observer, index)))
@@ -55,6 +58,7 @@ public sealed class DataGridCacheRecoveryTlsTests
             var page = await observer.PollAsync(null, token);
             Assert.False(page.Gap);
             Assert.Empty(page.Changes);
+            observer.ExpectFlushes(1);
             initial[index] = page.Cursor;
             await observer.ExpectRefillAsync("eu", 1, token);
             await observer.ExpectRefillAsync("us", 10, token);
@@ -86,6 +90,7 @@ public sealed class DataGridCacheRecoveryTlsTests
             Assert.False(page.HasMore);
             Assert.Equal(loseLeader, initial[index].Generation != page.Cursor.Generation);
             Assert.Equal(DataGridPeerFixture.Map, page.Cursor.Map);
+            observer.ExpectFlushes(2);
             resumed[index] = page.Cursor;
             // The unchanged key also has to refill, which distinguishes a full flush from eviction of eu alone.
             await observer.ExpectRefillAsync("us", 10, token);
@@ -99,6 +104,7 @@ public sealed class DataGridCacheRecoveryTlsTests
             var page = await observer.PollAsync(resumed[index], token);
             Assert.False(page.Gap);
             Assert.False(page.HasMore);
+            observer.ExpectFlushes(2);
             Assert.Equal(
                 DataGridKey.FromUtf8("catalog:cache:data-v2::eu"),
                 Assert.Single(page.Changes).Key
@@ -141,11 +147,13 @@ public sealed class DataGridCacheRecoveryTlsTests
         var history = new DataGridClientHistory();
         var clock = new PollClock();
         await using var readerClient = fixture.Client(leader, history);
-        await using var reader = Cache(readerClient, clock, local: true);
-        var observer = new Observer(reader, clock, history);
+        var logger = new RecordingLogger<TieredCache>();
+        await using var reader = Cache(readerClient, clock, local: true, logger);
+        var observer = new Observer(reader, clock, history, logger);
         var baseline = await observer.PollAsync(null, token);
         Assert.False(baseline.Gap);
         Assert.Empty(baseline.Changes);
+        observer.ExpectFlushes(1);
         await observer.ExpectRefillAsync("eu", 1, token);
         await observer.ExpectRefillAsync("us", 10, token);
         await observer.ExpectRefillAsync("ap", 100, token);
@@ -166,6 +174,7 @@ public sealed class DataGridCacheRecoveryTlsTests
 
         var first = await observer.PollAsync(baseline.Cursor, token);
         AssertPage(first, baseline.Cursor, DataGridChangePage.MaxChanges, hasMore: true);
+        observer.ExpectFlushes(2);
         Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data-v2::eu"), first.Changes[0].Key);
         await observer.ExpectAsync("us", 20, CacheTier.L2, token);
         await observer.ExpectAsync("us", 20, CacheTier.L2, token);
@@ -173,11 +182,13 @@ public sealed class DataGridCacheRecoveryTlsTests
 
         var second = await observer.PollAsync(first.Cursor, token);
         AssertPage(second, first.Cursor, DataGridChangePage.MaxChanges, hasMore: true);
+        observer.ExpectFlushes(2);
         await observer.ExpectAsync("ap", 100, CacheTier.L2, token);
         await observer.ExpectAsync("ap", 100, CacheTier.L2, token);
 
         var last = await observer.PollAsync(second.Cursor, token);
         AssertPage(last, second.Cursor, 2, hasMore: false);
+        observer.ExpectFlushes(3);
         Assert.Equal(DataGridKey.FromUtf8("catalog:cache:data-v2::us"), last.Changes[^1].Key);
         await observer.ExpectRefillAsync("us", 20, token);
         await observer.ExpectRefillAsync("ap", 100, token);
@@ -185,6 +196,7 @@ public sealed class DataGridCacheRecoveryTlsTests
         await writer.SetAsync("us", 30, entry, token);
         var resumed = await observer.PollAsync(last.Cursor, token);
         AssertPage(resumed, last.Cursor, 1, hasMore: false);
+        observer.ExpectFlushes(3);
         await observer.ExpectRefillAsync("us", 30, token);
         await observer.ExpectAsync("ap", 100, CacheTier.L1, token);
         fixture.AssertHealthy();
@@ -203,14 +215,27 @@ public sealed class DataGridCacheRecoveryTlsTests
         Assert.Equal(previous with { Sequence = previous.Sequence + count }, page.Cursor);
     }
 
-    private static TieredCache Cache(DataGridClient client, TimeProvider clock, bool local) =>
-        Cache(new DataGridCacheStore(client, DataGridPeerFixture.Map, clock), local);
+    private static TieredCache Cache(
+        DataGridClient client,
+        TimeProvider clock,
+        bool local,
+        ILogger<TieredCache>? logger = null
+    ) => Cache(new DataGridCacheStore(client, DataGridPeerFixture.Map, clock), local, logger);
 
-    private static TieredCache Cache(DataGridCacheStore store, bool local)
+    private static TieredCache Cache(
+        DataGridCacheStore store,
+        bool local,
+        ILogger<TieredCache>? logger = null
+    )
     {
         var options = new CachingOptions { Namespace = "catalog" };
         options.L1.Enabled = local;
-        return new(options, store, SystemTextJsonCacheValueSerializer.CreateReflectionBased());
+        return new(
+            options,
+            store,
+            SystemTextJsonCacheValueSerializer.CreateReflectionBased(),
+            logger: logger
+        );
     }
 
     private static async Task OverflowHistoryAsync(
@@ -286,9 +311,13 @@ public sealed class DataGridCacheRecoveryTlsTests
     private sealed record Observer(
         TieredCache Cache,
         PollClock Clock,
-        DataGridClientHistory History
+        DataGridClientHistory History,
+        RecordingLogger<TieredCache> Logger
     )
     {
+        internal void ExpectFlushes(int count) =>
+            Assert.Equal(count, Logger.Entries.Count(entry => entry.Event.Id == 1007));
+
         internal async Task<DataGridChangePage> PollAsync(
             DataGridChangeCursor? after,
             CancellationToken token

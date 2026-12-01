@@ -121,10 +121,17 @@ instrument name, so one dashboard serves every cache.
 | `hostloom.cache.entries` | observable gauge | Entries in the in-process tier |
 | `hostloom.cache.guards.active` | observable gauge | Single-flight guards held or awaited |
 | `hostloom.cache.stampede.lease_missed` | counter | Factories run without the cluster-wide lease |
-| `hostloom.cache.invalidations` | counter | Invalidation messages, tagged `hostloom.cache.direction` (`sent`, `received`, `echoed`, `flushed`, `dropped`); `echoed` means the channel handed back a message this instance published, which is skipped rather than applied twice; `flushed` means the whole in-process tier was cleared, which a backend channel requests after a reconnect; `dropped` means the queue was at `Caching:Invalidation:MaxPending` and the in-process tier falls back to expiry for that message |
+| `hostloom.cache.invalidations` | counter | Invalidation activity, tagged `hostloom.cache.direction` (`sent`, `received`, `echoed`, `flushed`, `dropped`). An `echoed` message returns to its publisher and is skipped. A `flushed` event means the whole in-process tier was cleared. A `dropped` message arrived at the queue limit, `Caching:Invalidation:MaxPending`, leaving the local entry to expire. |
 | `hostloom.cache.invalidation.resubscribed` | counter | Subscription re-established after a reconnect |
 | `hostloom.cache.errors` | counter | Store and serialization failures, from the tiered cache and from the `IDistributedCache` adapter, tagged `hostloom.cache.kind` (`unavailable`, `timeout`, `serialization`, `other`) |
 | `hostloom.cache.compressions` | counter | Payloads compressed before the distributed write |
+
+Each invalidation flush records one `flushed` measurement and emits
+`CacheL1Flushed` (event 1007) when Information logging is enabled. The experimental
+DataGrid committed feed clears L1 at the first usable baseline, at a feed gap,
+and when coverage is lost or restored. A page that reports a gap and restores
+coverage in the same update counts once. Ordinary key evictions and repeated
+polls without a reset or coverage change contribute no flushes.
 
 Activities: `cache.get_or_create`, `cache.get`, `cache.set`, `cache.remove`,
 `cache.get_many`, `cache.warmup`, tagged `hostloom.cache.key`,
