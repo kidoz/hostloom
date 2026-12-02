@@ -56,9 +56,21 @@ public sealed class ActorSystem : IAsyncDisposable
         int maxRestarts,
         TimeSpan within,
         Func<IActor<TMessage, TReply>> create,
-        TimeSpan backoff = default
+        TimeSpan backoff = default,
+        TimeSpan? maxBackoff = null,
+        Random? random = null
     ) =>
-        SpawnCore(create, new ActorRestart<TMessage, TReply>(maxRestarts, within, create, backoff));
+        SpawnCore(
+            create,
+            new ActorRestart<TMessage, TReply>(
+                maxRestarts,
+                within,
+                create,
+                backoff,
+                maxBackoff,
+                random
+            )
+        );
 
     private ActorHandle<TMessage, TReply> SpawnCore<TMessage, TReply>(
         Func<IActor<TMessage, TReply>> create,

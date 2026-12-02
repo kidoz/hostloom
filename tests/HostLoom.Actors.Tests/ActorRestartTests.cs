@@ -330,10 +330,92 @@ public sealed class ActorRestartTests
         await owner.StopAsync(Token).WaitAsync(Bound, Token);
     }
 
+    private sealed class EndpointRandom(bool upper) : Random
+    {
+        public override long NextInt64(long minValue, long maxValue) =>
+            upper ? maxValue - 1 : minValue;
+    }
+
     [Theory]
-    [InlineData(true)]
     [InlineData(false)]
-    public async Task StopCancelsArmedBackoffAndSettlesQueuedAsk(bool stopSystem)
+    [InlineData(true)]
+    public async Task JitteredBackoffDoublesToCapAndResetsAfterAQuietWindow(bool upper)
+    {
+        var clock = new TestClock();
+        var start = clock.GetUtcNow();
+        await using var system = new ActorSystem(1, 1, Bound, clock);
+        var generation = 0;
+        var owner = system.SpawnWithRestart<int, int>(
+            3,
+            TimeSpan.FromMilliseconds(100),
+            () =>
+            {
+                var current = ++generation;
+                return new Worker(
+                    () => ValueTask.CompletedTask,
+                    (message, _) =>
+                        message == 0 ? throw new FormatException() : ValueTask.FromResult(current)
+                );
+            },
+            backoff: TimeSpan.FromMilliseconds(7),
+            maxBackoff: TimeSpan.FromMilliseconds(19),
+            random: new EndpointRandom(upper)
+        );
+
+        // At 139 ms two old grants have expired. At 239 ms the last grant has expired too.
+        var expectedGeneration = 1;
+        foreach (
+            var (faultAt, low, high) in new[]
+            {
+                (0, 4, 7),
+                (20, 7, 14),
+                (40, 10, 19),
+                (139, 10, 19),
+                (239, 4, 7),
+            }
+        )
+        {
+            var faultTime = start + TimeSpan.FromMilliseconds(faultAt);
+            clock.Advance(faultTime - clock.GetUtcNow());
+            var failed = owner.Ref.AskAsync(0, Bound, Token).AsTask();
+            await Assert.ThrowsAsync<ActorFaultException>(() => failed).WaitAsync(Bound, Token);
+
+            var delay = TimeSpan.FromMilliseconds(upper ? high : low);
+            await TestWait.WaitUntilAsync(() => clock.PendingTimersDueAt(faultTime + delay) == 1);
+            var queued = owner.Ref.AskAsync(1, Bound, Token).AsTask();
+            clock.Advance(delay - TimeSpan.FromTicks(1));
+            Assert.False(queued.IsCompleted);
+            Assert.Equal(expectedGeneration, generation);
+            clock.Advance(TimeSpan.FromTicks(1));
+            Assert.Equal(++expectedGeneration, await queued.WaitAsync(Bound, Token));
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(10, 9)]
+    [InlineData(1, 4294967295L)]
+    public async Task InvalidExponentialBoundsAreRejectedBeforeSpawn(long initial, long maximum)
+    {
+        await using var system = new ActorSystem(1, 1, Bound);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            system.SpawnWithRestart<int, int>(
+                1,
+                Bound,
+                () => throw new InvalidOperationException("Factory was invoked."),
+                TimeSpan.FromMilliseconds(initial),
+                TimeSpan.FromMilliseconds(maximum)
+            )
+        );
+        Assert.Equal(0, system.Snapshot.Actors);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task StopCancelsArmedBackoffAndSettlesQueuedAsk(bool stopSystem, bool exponential)
     {
         var clock = new TestClock();
         ActorFaultException? shutdownFault = null;
@@ -341,7 +423,7 @@ public sealed class ActorRestartTests
         {
             await using var system = new ActorSystem(1, 1, Bound, clock);
             var backoff = TimeSpan.FromMinutes(1);
-            var due = clock.GetUtcNow() + backoff;
+            var due = clock.GetUtcNow() + (exponential ? backoff / 2 : backoff);
             var creations = 0;
             var owner = system.SpawnWithRestart<int, int>(
                 1,
@@ -351,7 +433,9 @@ public sealed class ActorRestartTests
                     creations++;
                     return new Worker(() => ValueTask.CompletedTask);
                 },
-                backoff
+                backoff,
+                maxBackoff: exponential ? backoff * 2 : null,
+                random: new EndpointRandom(false)
             );
             Assert.Equal(ActorAdmission.Accepted, owner.Ref.TryTell(1));
             await TestWait.WaitUntilAsync(() => clock.PendingTimersDueAt(due) == 1);

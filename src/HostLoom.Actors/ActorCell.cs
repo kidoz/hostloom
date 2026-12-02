@@ -289,7 +289,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                     await DisposeActorAsync(actor).ConfigureAwait(false);
                 // This check commits the replacement attempt. Close before it vetoes
                 // restart; a later close drains through the already committed attempt.
-                if (!await WaitToRestartAsync(restart!.Backoff).ConfigureAwait(false))
+                if (!await WaitToRestartAsync(restart!.GetDelay()).ConfigureAwait(false))
                     break;
                 actor =
                     restart.Create()
