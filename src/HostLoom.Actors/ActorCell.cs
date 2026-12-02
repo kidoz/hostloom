@@ -20,6 +20,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     );
     private Action<IActorCell>? _release;
     private Task? _abortCallbacks;
+    private TaskCompletionSource? _admissionClosed;
     private bool _closed;
     private bool _finishing;
 
@@ -53,7 +54,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         }
     }
 
-    internal void Start(IActor<TMessage, TReply> actor, Func<IActor<TMessage, TReply>>? restart)
+    internal void Start(IActor<TMessage, TReply> actor, ActorRestart<TMessage, TReply>? restart)
     {
         // The actor must not inherit a spawning request's AsyncLocal state.
         ThreadPool.UnsafeQueueUserWorkItem(
@@ -142,6 +143,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         lock (_gate)
         {
             _closed = true;
+            _admissionClosed?.TrySetResult();
             _mailbox.Writer.TryComplete();
         }
     }
@@ -177,11 +179,11 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     // Swapping tokens under the admission lock keeps a later abort from racing cleanup
     // of the failed handler. Any in-flight abort has already closed admission.
-    private CancellationTokenSource? PrepareRestart(bool allowRestart)
+    private CancellationTokenSource? PrepareRestart(ActorRestart<TMessage, TReply>? restart)
     {
         lock (_gate)
         {
-            if (!allowRestart || _closed)
+            if (_closed || restart is null || !restart.TryReserve(_clock))
             {
                 Close();
                 return null;
@@ -195,7 +197,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private async Task<(
         ActorFaultException Fault,
         CancellationTokenSource PreviousStopping
-    )?> RunMailboxAsync(IActor<TMessage, TReply> actor, bool allowRestart)
+    )?> RunMailboxAsync(IActor<TMessage, TReply> actor, ActorRestart<TMessage, TReply>? restart)
     {
         var batch = 0;
         while (await _mailbox.Reader.WaitToReadAsync().ConfigureAwait(false))
@@ -224,7 +226,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             }
             catch (Exception error)
             {
-                var previousStopping = PrepareRestart(allowRestart);
+                var previousStopping = PrepareRestart(restart);
                 var fault = new ActorFaultException(error);
                 if (current.Reply is not null)
                     FailReply(current.Reply, fault);
@@ -250,19 +252,36 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         return null;
     }
 
+    private async ValueTask<bool> WaitToRestartAsync(TimeSpan backoff)
+    {
+        if (backoff == TimeSpan.Zero)
+            return IsAdmissionOpen;
+
+        Task closed;
+        lock (_gate)
+        {
+            if (_closed)
+                return false;
+            _admissionClosed ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            closed = _admissionClosed.Task;
+        }
+        using var timer = new CancellationTokenSource();
+        var elapsed = Task.Delay(backoff, _clock, timer.Token);
+        if (await Task.WhenAny(closed, elapsed).ConfigureAwait(false) == closed)
+            await timer.CancelAsync().ConfigureAwait(false);
+        return IsAdmissionOpen;
+    }
+
     private async Task RunAsync(
         IActor<TMessage, TReply> actor,
-        Func<IActor<TMessage, TReply>>? restart
+        ActorRestart<TMessage, TReply>? restart
     )
     {
         Exception? failure = null;
         var disposeAtExit = true;
         try
         {
-            while (
-                await RunMailboxAsync(actor, restart is not null).ConfigureAwait(false)
-                    is { } failed
-            )
+            while (await RunMailboxAsync(actor, restart).ConfigureAwait(false) is { } failed)
             {
                 failure = failed.Fault;
                 disposeAtExit = false;
@@ -270,12 +289,11 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                     await DisposeActorAsync(actor).ConfigureAwait(false);
                 // This check commits the replacement attempt. Close before it vetoes
                 // restart; a later close drains through the already committed attempt.
-                if (!IsAdmissionOpen)
+                if (!await WaitToRestartAsync(restart!.Backoff).ConfigureAwait(false))
                     break;
                 actor =
-                    restart!()
+                    restart.Create()
                     ?? throw new InvalidOperationException("The actor factory returned null.");
-                restart = null;
                 disposeAtExit = true;
                 failure = null;
             }

@@ -38,7 +38,7 @@ sealed class CatalogCounter : IActor<int, int>
 
 FIFO follows successful admission order. Handlers must await work that touches private state. A handler waiting on a call chain back to itself prevents the awaited turn from running. Pass immutable data and grant callers only the references they may use. State lives in memory and disappears on process exit.
 
-The runtime also has an internal supervision experiment. Its test queues a tell and an ask behind a failing turn. A single restart preserves their order and the original mailbox reference, constructs a fresh handler, and reports the failed turn once. Public spawn and hosted actors use the stop-on-fault behavior above. [Restart contract tests](../../tests/HostLoom.Actors.Tests/ActorRestartTests.cs)
+An internal supervision experiment lets a mailbox replace a failed handler. The executing ask receives the handler fault once. A replacement gets fresh state and processes queued messages in FIFO order through the same reference. Each mailbox counts permitted restarts in a sliding time window. An attempt expires exactly one window after the fault that triggered it. When a fault arrives with no restart available, the actor terminates. A fixed backoff can delay construction after cleanup. Stopping the actor or system during that delay cancels the replacement, settles queued asks with `ActorTerminatedException`, and reports the handler fault through completion. Public spawn and hosted actors use the stop-on-fault behavior above. [Restart contract tests](../../tests/HostLoom.Actors.Tests/ActorRestartTests.cs)
 
 ## Generic host
 
