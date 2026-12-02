@@ -28,14 +28,19 @@ internal sealed class HostedActorRef<TMessage, TReply> : IActorRef<TMessage, TRe
     ) => Handle.Ref.AskAsync(message, timeout, cancellationToken);
 }
 
-internal sealed class ActorRegistration<TMessage, TReply>(IServiceScopeFactory scopes, object key)
-    : IActorRegistration
+internal sealed class ActorRegistration<TMessage, TReply>(
+    IServiceScopeFactory scopes,
+    object key,
+    ActorRestartOptions? restart
+) : IActorRegistration
 {
     internal HostedActorRef<TMessage, TReply> Reference { get; } = new();
 
     public async ValueTask StartAsync(ActorSystem system)
     {
-        var handle = await system.SpawnAsync<TMessage, TReply>(CreateAsync).ConfigureAwait(false);
+        var handle = await system
+            .SpawnAsync<TMessage, TReply>(CreateAsync, restart)
+            .ConfigureAwait(false);
         Reference.Bind(handle);
     }
 

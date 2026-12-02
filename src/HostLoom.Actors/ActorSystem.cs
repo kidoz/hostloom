@@ -51,7 +51,7 @@ public sealed class ActorSystem : IAsyncDisposable
         Func<IActor<TMessage, TReply>> create
     ) => SpawnCore(create, null);
 
-    // Phase-one contract trial. Public spawn and hosted registrations keep stop-on-fault.
+    // Phase-one contract trial. Public spawn and public hosted registrations keep stop-on-fault.
     internal ActorHandle<TMessage, TReply> SpawnWithRestart<TMessage, TReply>(
         int maxRestarts,
         TimeSpan within,
@@ -63,11 +63,8 @@ public sealed class ActorSystem : IAsyncDisposable
         SpawnCore(
             create,
             new ActorRestart<TMessage, TReply>(
-                maxRestarts,
-                within,
-                create,
-                backoff,
-                maxBackoff,
+                new(maxRestarts, within, backoff, maxBackoff),
+                () => ValueTask.FromResult(create()),
                 random
             )
         );
@@ -96,11 +93,17 @@ public sealed class ActorSystem : IAsyncDisposable
     }
 
     /// <summary>Retains the population reservation until asynchronous construction or failure cleanup finishes.</summary>
-    public async ValueTask<ActorHandle<TMessage, TReply>> SpawnAsync<TMessage, TReply>(
+    public ValueTask<ActorHandle<TMessage, TReply>> SpawnAsync<TMessage, TReply>(
         Func<ValueTask<IActor<TMessage, TReply>>> create
+    ) => SpawnAsync(create, null);
+
+    internal async ValueTask<ActorHandle<TMessage, TReply>> SpawnAsync<TMessage, TReply>(
+        Func<ValueTask<IActor<TMessage, TReply>>> create,
+        ActorRestartOptions? options
     )
     {
         ArgumentNullException.ThrowIfNull(create);
+        var restart = options is null ? null : new ActorRestart<TMessage, TReply>(options, create);
         var cell = Reserve<TMessage, TReply>();
         IActor<TMessage, TReply> actor;
         try
@@ -114,7 +117,7 @@ public sealed class ActorSystem : IAsyncDisposable
             cell.Finish(null);
             throw;
         }
-        return StartReserved(cell, actor);
+        return StartReserved(cell, actor, restart);
     }
 
     private ActorCell<TMessage, TReply> Reserve<TMessage, TReply>()
@@ -135,7 +138,7 @@ public sealed class ActorSystem : IAsyncDisposable
     private ActorHandle<TMessage, TReply> StartReserved<TMessage, TReply>(
         ActorCell<TMessage, TReply> cell,
         IActor<TMessage, TReply> actor,
-        ActorRestart<TMessage, TReply>? restart = null
+        ActorRestart<TMessage, TReply>? restart
     )
     {
         lock (_gate)

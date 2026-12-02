@@ -292,7 +292,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                 if (!await WaitToRestartAsync(restart!.GetDelay()).ConfigureAwait(false))
                     break;
                 actor =
-                    restart.Create()
+                    await restart.CreateAsync().ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The actor factory returned null.");
                 disposeAtExit = true;
                 failure = null;

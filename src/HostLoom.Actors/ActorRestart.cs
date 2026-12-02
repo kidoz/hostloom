@@ -1,5 +1,12 @@
 namespace HostLoom.Actors;
 
+internal sealed record ActorRestartOptions(
+    int MaxRestarts,
+    TimeSpan Within,
+    TimeSpan Backoff = default,
+    TimeSpan? MaxBackoff = null
+);
+
 // Each supervised cell owns its history across handler replacements.
 internal sealed class ActorRestart<TMessage, TReply>
 {
@@ -13,32 +20,36 @@ internal sealed class ActorRestart<TMessage, TReply>
     private long _ceilingMilliseconds;
 
     internal ActorRestart(
-        int maxRestarts,
-        TimeSpan within,
-        Func<IActor<TMessage, TReply>> create,
-        TimeSpan backoff,
-        TimeSpan? maxBackoff,
-        Random? random
+        ActorRestartOptions options,
+        Func<ValueTask<IActor<TMessage, TReply>>> createAsync,
+        Random? random = null
     )
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxRestarts, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(within, TimeSpan.Zero);
-        ActorSystem.ValidateTimer(backoff, nameof(backoff));
-        _maxRestarts = maxRestarts;
-        _within = within;
-        Create = create;
-        _initialBackoff = backoff;
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxRestarts, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Within, TimeSpan.Zero);
+        ActorSystem.ValidateTimer(options.Backoff, nameof(options.Backoff));
+        _maxRestarts = options.MaxRestarts;
+        _within = options.Within;
+        CreateAsync = createAsync;
+        _initialBackoff = options.Backoff;
         _random = random ?? Random.Shared;
-        if (maxBackoff is { } maximum)
+        if (options.MaxBackoff is { } maximum)
         {
-            ActorSystem.ValidateTimer(maximum, nameof(maxBackoff));
-            ArgumentOutOfRangeException.ThrowIfLessThan(backoff, TimeSpan.FromMilliseconds(1));
-            ArgumentOutOfRangeException.ThrowIfLessThan(maximum, backoff, nameof(maxBackoff));
+            ActorSystem.ValidateTimer(maximum, nameof(options.MaxBackoff));
+            ArgumentOutOfRangeException.ThrowIfLessThan(
+                options.Backoff,
+                TimeSpan.FromMilliseconds(1)
+            );
+            ArgumentOutOfRangeException.ThrowIfLessThan(
+                maximum,
+                options.Backoff,
+                nameof(options.MaxBackoff)
+            );
             _maxMilliseconds = maximum.Ticks / TimeSpan.TicksPerMillisecond;
         }
     }
 
-    internal Func<IActor<TMessage, TReply>> Create { get; }
+    internal Func<ValueTask<IActor<TMessage, TReply>>> CreateAsync { get; }
 
     internal bool TryReserve(TimeProvider clock)
     {

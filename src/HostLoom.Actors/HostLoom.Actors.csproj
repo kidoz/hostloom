@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HostLoom.Actors.DependencyInjection" />
     <InternalsVisibleTo Include="HostLoom.Actors.Tests" />
   </ItemGroup>
   <Import Project="../Experimental.props" />

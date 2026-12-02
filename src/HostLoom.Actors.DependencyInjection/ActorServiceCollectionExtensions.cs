@@ -35,6 +35,14 @@ public static class ActorServiceCollectionExtensions
         TReply,
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TActor
     >(this IServiceCollection services)
+        where TActor : class, IActor<TMessage, TReply> =>
+        AddLocalActor<TMessage, TReply, TActor>(services, null);
+
+    internal static IServiceCollection AddLocalActor<
+        TMessage,
+        TReply,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TActor
+    >(this IServiceCollection services, ActorRestartOptions? restart)
         where TActor : class, IActor<TMessage, TReply>
     {
         if (
@@ -52,7 +60,8 @@ public static class ActorServiceCollectionExtensions
         services.AddKeyedScoped<IActor<TMessage, TReply>, TActor>(key);
         services.AddSingleton(provider => new ActorRegistration<TMessage, TReply>(
             provider.GetRequiredService<IServiceScopeFactory>(),
-            key
+            key,
+            restart
         ));
         services.AddSingleton<IActorRegistration>(provider =>
             provider.GetRequiredService<ActorRegistration<TMessage, TReply>>()
