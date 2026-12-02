@@ -49,6 +49,16 @@ public sealed class ActorSystem : IAsyncDisposable
 
     public ActorHandle<TMessage, TReply> Spawn<TMessage, TReply>(
         Func<IActor<TMessage, TReply>> create
+    ) => Spawn(create, restartOnce: false);
+
+    // Phase-one contract trial. Public spawn and hosted registrations keep stop-on-fault.
+    internal ActorHandle<TMessage, TReply> SpawnWithSingleRestart<TMessage, TReply>(
+        Func<IActor<TMessage, TReply>> create
+    ) => Spawn(create, restartOnce: true);
+
+    private ActorHandle<TMessage, TReply> Spawn<TMessage, TReply>(
+        Func<IActor<TMessage, TReply>> create,
+        bool restartOnce
     )
     {
         ArgumentNullException.ThrowIfNull(create);
@@ -66,7 +76,7 @@ public sealed class ActorSystem : IAsyncDisposable
             throw;
         }
 
-        return StartReserved(cell, actor);
+        return StartReserved(cell, actor, restartOnce ? create : null);
     }
 
     /// <summary>Retains the population reservation until asynchronous construction or failure cleanup finishes.</summary>
@@ -108,14 +118,15 @@ public sealed class ActorSystem : IAsyncDisposable
 
     private ActorHandle<TMessage, TReply> StartReserved<TMessage, TReply>(
         ActorCell<TMessage, TReply> cell,
-        IActor<TMessage, TReply> actor
+        IActor<TMessage, TReply> actor,
+        Func<IActor<TMessage, TReply>>? restart = null
     )
     {
         lock (_gate)
         {
             // Shutdown has already closed a reserved cell. Its reader will dispose the
             // constructed actor even when spawn can no longer hand it to the caller.
-            cell.Start(actor);
+            cell.Start(actor, restart);
             ObjectDisposedException.ThrowIf(_closed, this);
             return new(cell);
         }

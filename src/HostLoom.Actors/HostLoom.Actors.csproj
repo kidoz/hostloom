@@ -3,5 +3,8 @@
     <Description>Experimental typed process-local actors with bounded mailboxes.</Description>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="HostLoom.Actors.Tests" />
+  </ItemGroup>
   <Import Project="../Experimental.props" />
 </Project>

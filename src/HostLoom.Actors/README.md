@@ -38,6 +38,8 @@ sealed class CatalogCounter : IActor<int, int>
 
 FIFO follows successful admission order. Handlers must await work that touches private state. A handler waiting on a call chain back to itself prevents the awaited turn from running. Pass immutable data and grant callers only the references they may use. State lives in memory and disappears on process exit.
 
+The runtime also has an internal supervision experiment. Its test queues a tell and an ask behind a failing turn. A single restart preserves their order and the original mailbox reference, constructs a fresh handler, and reports the failed turn once. Public spawn and hosted actors use the stop-on-fault behavior above. [Restart contract tests](../../tests/HostLoom.Actors.Tests/ActorRestartTests.cs)
+
 ## Generic host
 
 Register `AddLocalActorSystem` before services that start sending during host startup. Call `AddLocalActor<TMessage,TReply,TActor>()` for each distinct protocol. Consumers can inject `IActorRef<TMessage,TReply>` during construction and send after startup. After startup the owner can resolve its `ActorHandle<TMessage,TReply>` to observe terminal faults or initiate a drain. Each registration owns a DI scope until its actor terminates. Applications that need several actors with identical protocols can spawn them directly and keep the resulting references.

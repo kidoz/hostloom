@@ -14,7 +14,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private readonly Lock _gate = new();
     private readonly TimeProvider _clock;
     private readonly ActorDiagnostics _diagnostics;
-    private readonly CancellationTokenSource _stopping = new();
+    private CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _completion = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
@@ -53,15 +53,15 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         }
     }
 
-    internal void Start(IActor<TMessage, TReply> actor)
+    internal void Start(IActor<TMessage, TReply> actor, Func<IActor<TMessage, TReply>>? restart)
     {
         // The actor must not inherit a spawning request's AsyncLocal state.
         ThreadPool.UnsafeQueueUserWorkItem(
             static state =>
             {
-                _ = state.Cell.RunAsync(state.Actor);
+                _ = state.Cell.RunAsync(state.Actor, state.Restart);
             },
-            (Cell: this, Actor: actor),
+            (Cell: this, Actor: actor, Restart: restart),
             preferLocal: false
         );
     }
@@ -175,63 +175,114 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         _ = reply.Task.Exception;
     }
 
-    private async Task RunAsync(IActor<TMessage, TReply> actor)
+    // Swapping tokens under the admission lock keeps a later abort from racing cleanup
+    // of the failed handler. Any in-flight abort has already closed admission.
+    private CancellationTokenSource? PrepareRestart(bool allowRestart)
+    {
+        lock (_gate)
+        {
+            if (!allowRestart || _closed)
+            {
+                Close();
+                return null;
+            }
+            var previous = _stopping;
+            _stopping = new();
+            return previous;
+        }
+    }
+
+    private async Task<(
+        ActorFaultException Fault,
+        CancellationTokenSource PreviousStopping
+    )?> RunMailboxAsync(IActor<TMessage, TReply> actor, bool allowRestart)
+    {
+        var batch = 0;
+        while (await _mailbox.Reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+            Envelope current;
+            lock (_gate)
+            {
+                if (!_mailbox.Reader.TryRead(out current))
+                    continue;
+                _diagnostics.BeginTurn();
+            }
+            var started = _clock.GetTimestamp();
+            try
+            {
+                var value = await actor
+                    .ReceiveAsync(current.Message, _stopping.Token)
+                    .ConfigureAwait(false);
+                current.Reply?.SetResult(value);
+            }
+            catch (OperationCanceledException error)
+                when (_stopping.IsCancellationRequested
+                    && error.CancellationToken == _stopping.Token
+                )
+            {
+                current.Reply?.SetCanceled(_stopping.Token);
+            }
+            catch (Exception error)
+            {
+                var previousStopping = PrepareRestart(allowRestart);
+                var fault = new ActorFaultException(error);
+                if (current.Reply is not null)
+                    FailReply(current.Reply, fault);
+                _diagnostics.Fault();
+                if (previousStopping is null)
+                    throw fault;
+                return (fault, previousStopping);
+            }
+            finally
+            {
+                _diagnostics.EndTurn();
+                _diagnostics.RecordTurn(
+                    _clock.GetElapsedTime(current.Admitted, started),
+                    _clock.GetElapsedTime(started)
+                );
+            }
+            if (++batch == 64)
+            {
+                batch = 0;
+                await Task.Yield();
+            }
+        }
+        return null;
+    }
+
+    private async Task RunAsync(
+        IActor<TMessage, TReply> actor,
+        Func<IActor<TMessage, TReply>>? restart
+    )
     {
         Exception? failure = null;
+        var disposeAtExit = true;
         try
         {
-            var batch = 0;
-            while (await _mailbox.Reader.WaitToReadAsync().ConfigureAwait(false))
+            while (
+                await RunMailboxAsync(actor, restart is not null).ConfigureAwait(false)
+                    is { } failed
+            )
             {
-                Envelope current;
-                lock (_gate)
-                {
-                    if (!_mailbox.Reader.TryRead(out current))
-                        continue;
-                    _diagnostics.BeginTurn();
-                }
-                var started = _clock.GetTimestamp();
-                try
-                {
-                    var value = await actor
-                        .ReceiveAsync(current.Message, _stopping.Token)
-                        .ConfigureAwait(false);
-                    current.Reply?.SetResult(value);
-                }
-                catch (OperationCanceledException error)
-                    when (_stopping.IsCancellationRequested
-                        && error.CancellationToken == _stopping.Token
-                    )
-                {
-                    current.Reply?.SetCanceled(_stopping.Token);
-                }
-                catch (Exception error)
-                {
-                    Close();
-                    var fault = new ActorFaultException(error);
-                    if (current.Reply is not null)
-                        FailReply(current.Reply, fault);
-                    _diagnostics.Fault();
-                    throw fault;
-                }
-                finally
-                {
-                    _diagnostics.EndTurn();
-                    _diagnostics.RecordTurn(
-                        _clock.GetElapsedTime(current.Admitted, started),
-                        _clock.GetElapsedTime(started)
-                    );
-                }
-                if (++batch == 64)
-                {
-                    batch = 0;
-                    await Task.Yield();
-                }
+                failure = failed.Fault;
+                disposeAtExit = false;
+                using (failed.PreviousStopping)
+                    await DisposeActorAsync(actor).ConfigureAwait(false);
+                // This check commits the replacement attempt. Close before it vetoes
+                // restart; a later close drains through the already committed attempt.
+                if (!IsAdmissionOpen)
+                    break;
+                actor =
+                    restart!()
+                    ?? throw new InvalidOperationException("The actor factory returned null.");
+                restart = null;
+                disposeAtExit = true;
+                failure = null;
             }
         }
         catch (Exception error)
         {
-            failure = error;
+            failure = Combine(failure, error);
         }
 
         Task? callbacks;
@@ -253,16 +304,23 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         }
         try
         {
-            if (actor is IAsyncDisposable asyncDisposable)
-                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
-            else if (actor is IDisposable disposable)
-                disposable.Dispose();
+            if (disposeAtExit)
+                await DisposeActorAsync(actor).ConfigureAwait(false);
         }
         catch (Exception error)
         {
             failure = Combine(failure, error);
         }
         Finish(failure);
+    }
+
+    private static ValueTask DisposeActorAsync(IActor<TMessage, TReply> actor)
+    {
+        if (actor is IAsyncDisposable asyncDisposable)
+            return asyncDisposable.DisposeAsync();
+        if (actor is IDisposable disposable)
+            disposable.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     private static Exception Combine(Exception? first, Exception second) =>
