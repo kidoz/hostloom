@@ -160,6 +160,77 @@ public sealed class ActorEscalationTests
         }
     }
 
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    public async Task OldestChildRestartGrantExpiresAtTheWindowBoundary(
+        int ticksFromBoundary,
+        bool restartExpected
+    )
+    {
+        var clock = new TestClock();
+        var window = TimeSpan.FromMinutes(1);
+        var oneSecond = TimeSpan.FromSeconds(1);
+        await using var system = new ActorSystem(2, 1, Bound, clock);
+        var generations = 0;
+        var (parent, child) = await system.SpawnOwnedPairAsync<int, int, bool, int>(
+            () => new Worker<int>(ValueTask.FromResult),
+            () =>
+            {
+                var generation = ++generations;
+                return new Worker<bool>(fail =>
+                    fail ? throw new FormatException() : ValueTask.FromResult(generation)
+                );
+            },
+            new(10, window)
+        );
+
+        Task<ActorFaultException> FailChild() =>
+            Assert
+                .ThrowsAsync<ActorFaultException>(() =>
+                    child.Ref.AskAsync(true, Bound, Token).AsTask()
+                )
+                .WaitAsync(Bound, Token);
+
+        Task<int> ReadGeneration() =>
+            child.Ref.AskAsync(false, Bound, Token).AsTask().WaitAsync(Bound, Token);
+
+        await FailChild();
+        Assert.Equal(2, await ReadGeneration());
+        clock.Advance(oneSecond);
+        for (var generation = 3; generation <= 11; generation++)
+        {
+            await FailChild();
+            Assert.Equal(generation, await ReadGeneration());
+        }
+
+        clock.Advance(window - oneSecond + TimeSpan.FromTicks(ticksFromBoundary));
+        var fault = await FailChild();
+        if (restartExpected)
+        {
+            Assert.Equal(12, await ReadGeneration());
+            Assert.Null(parent.ChildEscalation);
+            Assert.Equal(
+                42,
+                await parent.Ref.AskAsync(42, Bound, Token).AsTask().WaitAsync(Bound, Token)
+            );
+
+            // Only the grant at zero expired. Another fault at this instant exhausts the budget.
+            fault = await FailChild();
+        }
+
+        Assert.Same(fault, parent.ChildEscalation);
+        Assert.Equal(ActorAdmission.Stopped, child.Ref.TryTell(false));
+        Assert.Equal(ActorAdmission.Stopped, parent.Ref.TryTell(42));
+        Assert.Same(
+            fault,
+            await Assert
+                .ThrowsAsync<ActorFaultException>(() => parent.Completion)
+                .WaitAsync(Bound, Token)
+        );
+        Assert.Equal(restartExpected ? 12 : 11, generations);
+    }
+
     [Fact]
     public async Task ParentStopBeforeChildFaultJoinsWithoutEscalating()
     {
