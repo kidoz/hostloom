@@ -11,12 +11,16 @@ public sealed class ActorEscalationTests
     private static TaskCompletionSource Signal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private sealed class Worker<T>(Func<T, ValueTask<int>> receive, Func<ValueTask>? dispose = null)
-        : IActor<T, int>,
-            IAsyncDisposable
+    private sealed class Worker<T>(
+        Func<T, CancellationToken, ValueTask<int>> receive,
+        Func<ValueTask>? dispose = null
+    ) : IActor<T, int>, IAsyncDisposable
     {
+        public Worker(Func<T, ValueTask<int>> receive, Func<ValueTask>? dispose = null)
+            : this((message, _) => receive(message), dispose) { }
+
         public ValueTask<int> ReceiveAsync(T message, CancellationToken stopping) =>
-            receive(message);
+            receive(message, stopping);
 
         public ValueTask DisposeAsync() => dispose?.Invoke() ?? ValueTask.CompletedTask;
     }
@@ -287,6 +291,143 @@ public sealed class ActorEscalationTests
         Assert.Same(fault, await Assert.ThrowsAsync<ActorFaultException>(() => child.Completion));
         Assert.Null(parent.ChildEscalation);
         Assert.Equal(0, system.Snapshot.Actors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellingAParentStopWaiterLeavesCleanupOwnedThroughGraceExpiry(
+        bool stopFirst
+    )
+    {
+        var clock = new TestClock();
+        var grace = TimeSpan.FromSeconds(1);
+        var parentProbe = new ActorTestProbe<int, int>(1, Bound, value => value);
+        var finalTurn = Signal();
+        var releaseFault = Signal();
+        var cleaning = Signal();
+        var releaseCleanup = Signal();
+        var cause = new FormatException("Eleventh child fault.");
+        var generation = 0;
+        var disposedChildren = new List<int>();
+        var parentDisposals = 0;
+        ActorFaultException? shutdownFault = null;
+        try
+        {
+            await using var system = new ActorSystem(2, 1, grace, clock);
+            var (parent, child) = await system.SpawnOwnedPairAsync<int, int, int, int>(
+                () =>
+                    new Worker<int>(
+                        parentProbe.ReceiveAsync,
+                        () =>
+                        {
+                            Assert.Equal(11, disposedChildren.Count);
+                            parentDisposals++;
+                            return ValueTask.CompletedTask;
+                        }
+                    ),
+                () =>
+                {
+                    var current = ++generation;
+                    return new Worker<int>(
+                        async message =>
+                        {
+                            if (message == 11)
+                            {
+                                finalTurn.SetResult();
+                                await releaseFault.Task.WaitAsync(Bound, Token);
+                                throw cause;
+                            }
+                            throw new FormatException();
+                        },
+                        async () =>
+                        {
+                            if (current == 11)
+                            {
+                                cleaning.SetResult();
+                                await releaseCleanup.Task.WaitAsync(Bound, Token);
+                            }
+                            disposedChildren.Add(current);
+                        }
+                    );
+                },
+                new(10, TimeSpan.FromMinutes(1))
+            );
+            try
+            {
+                for (var message = 1; message <= 10; message++)
+                {
+                    var failed = child.Ref.AskAsync(message, Bound, Token).AsTask();
+                    await Assert
+                        .ThrowsAsync<ActorFaultException>(() => failed)
+                        .WaitAsync(Bound, Token);
+                }
+
+                var parentTurn = parent.Ref.AskAsync(1, Bound, Token).AsTask();
+                await parentProbe.WaitForFirstEntryAsync(Token);
+                var last = child.Ref.AskAsync(11, Bound, Token).AsTask();
+                await finalTurn.Task.WaitAsync(Bound, Token);
+                using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                var cancelledWait = stopFirst ? parent.StopAsync(caller.Token) : null;
+                releaseFault.SetResult();
+                var fault = await Assert
+                    .ThrowsAsync<ActorFaultException>(() => last)
+                    .WaitAsync(Bound, Token);
+                await cleaning.Task.WaitAsync(Bound, Token);
+                Assert.Same(cause, fault.InnerException);
+                Assert.Same(stopFirst ? null : fault, parent.ChildEscalation);
+
+                cancelledWait ??= parent.StopAsync(caller.Token);
+                var remainingWait = parent.StopAsync(Token);
+                Assert.False(cancelledWait.IsCompleted);
+                await caller.CancelAsync();
+                var cancellation = await Assert
+                    .ThrowsAnyAsync<OperationCanceledException>(() => cancelledWait)
+                    .WaitAsync(Bound, Token);
+                Assert.Equal(caller.Token, cancellation.CancellationToken);
+
+                var shutdown = system.StopAsync(Token);
+                Assert.False(parentTurn.IsCompleted);
+                clock.Advance(grace);
+                // The active parent turn observes the system's abort at grace expiry.
+                await Assert
+                    .ThrowsAnyAsync<OperationCanceledException>(() => parentTurn)
+                    .WaitAsync(Bound, Token);
+                Assert.False(remainingWait.IsCompleted);
+                Assert.False(parent.Completion.IsCompleted);
+                Assert.False(shutdown.IsCompleted);
+                Assert.Equal(0, parentDisposals);
+                Assert.Equal(2, system.Snapshot.Actors);
+
+                releaseCleanup.SetResult();
+                Assert.Same(
+                    fault,
+                    await Assert
+                        .ThrowsAsync<ActorFaultException>(() => remainingWait)
+                        .WaitAsync(Bound, Token)
+                );
+                Assert.Same(
+                    fault,
+                    await Assert
+                        .ThrowsAsync<ActorFaultException>(() => shutdown)
+                        .WaitAsync(Bound, Token)
+                );
+                Assert.Equal(Enumerable.Range(1, 11), disposedChildren);
+                Assert.Equal(1, parentDisposals);
+                Assert.Equal(0, system.Snapshot.Actors);
+                shutdownFault = fault;
+            }
+            finally
+            {
+                releaseFault.TrySetResult();
+                releaseCleanup.TrySetResult();
+                parentProbe.Release();
+            }
+        }
+        catch (ActorFaultException error) when (ReferenceEquals(error, shutdownFault))
+        {
+            // Disposal joins the same faulted shutdown.
+        }
     }
 
     [Fact]
