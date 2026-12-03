@@ -22,11 +22,16 @@ public sealed class ActorEscalationTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task EleventhChildFaultReachesBusyParentExactlyOnce(bool finalAsk)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task EleventhChildFaultReachesBusyParentExactlyOnce(
+        bool finalAsk,
+        bool expireQueuedAsk
+    )
     {
-        await using var system = new ActorSystem(2, 2, Bound, new TestClock());
+        var clock = new TestClock();
+        await using var system = new ActorSystem(2, 2, Bound, clock);
         var entered = Signal();
         var throwFault = Signal();
         var childAskQueued = Signal();
@@ -108,12 +113,25 @@ public sealed class ActorEscalationTests
                 Assert.Equal(ActorAdmission.Accepted, child.Ref.TryTell(11));
 
             await entered.Task.WaitAsync(Bound, Token);
-            Assert.Equal(ActorAdmission.Accepted, child.Ref.TryTell(12));
+            var timeout = TimeSpan.FromSeconds(1);
+            Task<int>? abandoned = null;
+            if (expireQueuedAsk)
+                abandoned = child.Ref.AskAsync(12, timeout, Token).AsTask();
+            else
+                Assert.Equal(ActorAdmission.Accepted, child.Ref.TryTell(12));
             var active = parent.Ref.AskAsync(child.Ref, Bound, Token).AsTask();
             await childAskQueued.Task.WaitAsync(Bound, Token);
             var pending = parent.Ref.AskAsync(child.Ref, Bound, Token).AsTask();
             Assert.Equal(ActorAdmission.Accepted, parent.Ref.TryTell(child.Ref));
             Assert.Equal(ActorAdmission.Full, parent.Ref.TryTell(child.Ref));
+            if (abandoned is not null)
+            {
+                clock.Advance(timeout);
+                await Assert.ThrowsAsync<TimeoutException>(() => abandoned).WaitAsync(Bound, Token);
+                Assert.Null(parent.ChildEscalation);
+                Assert.Equal(ActorAdmission.Full, child.Ref.TryTell(14));
+                Assert.Equal(0, system.Snapshot.Discarded);
+            }
             throwFault.SetResult();
 
             await disposingChild.Task.WaitAsync(Bound, Token);
@@ -145,6 +163,9 @@ public sealed class ActorEscalationTests
                 escalation,
                 await Assert.ThrowsAsync<ActorFaultException>(() => child.Completion)
             );
+            if (abandoned is not null)
+                await Assert.ThrowsAsync<TimeoutException>(() => abandoned);
+            Assert.Equal(expireQueuedAsk ? 1 : 0, system.Snapshot.Timeouts);
             Assert.Equal(Enumerable.Range(1, 11), failedMessages);
             Assert.Equal(11, generations);
             Assert.Equal(11, system.Snapshot.Faults);
