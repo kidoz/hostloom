@@ -11,7 +11,10 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     );
 
     private readonly Channel<Envelope> _mailbox;
-    private readonly Lock _gate = new();
+    private readonly Lock _gate;
+    private Action<ActorFaultException>? _onRestartLimit;
+    private IActorCell? _child;
+    private ActorFaultException? _childEscalation;
     private readonly TimeProvider _clock;
     private readonly ActorDiagnostics _diagnostics;
     private CancellationTokenSource _stopping = new();
@@ -28,7 +31,9 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         int capacity,
         TimeProvider clock,
         ActorDiagnostics diagnostics,
-        Action<IActorCell> release
+        Action<IActorCell> release,
+        Lock? gate,
+        Action<ActorFaultException>? onRestartLimit
     )
     {
         _mailbox = Channel.CreateBounded<Envelope>(
@@ -38,12 +43,38 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                 AllowSynchronousContinuations = false,
             }
         );
+        _gate = gate ?? new();
+        _onRestartLimit = onRestartLimit;
+        IsOwnedChild = onRestartLimit is not null;
         _clock = clock;
         _diagnostics = diagnostics;
         _release = release;
     }
 
     public Task Completion => _completion.Task;
+
+    public bool IsOwnedChild { get; }
+
+    // Only during reservation, before either cell is started or visible to shutdown.
+    internal void Own(IActorCell child) => _child = child;
+
+    internal ActorFaultException? ChildEscalation
+    {
+        get
+        {
+            lock (_gate)
+                return _childEscalation;
+        }
+    }
+
+    // Called with the pair's shared admission lock held. The child's completion
+    // carries the original fault and any subsequent cleanup errors to its owner.
+    internal void StopForChildEscalation(ActorFaultException fault)
+    {
+        _childEscalation = fault;
+        Close();
+        DiscardQueued();
+    }
 
     internal bool IsAdmissionOpen
     {
@@ -142,6 +173,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     {
         lock (_gate)
         {
+            _child?.Close();
             _closed = true;
             _admissionClosed?.TrySetResult();
             _mailbox.Writer.TryComplete();
@@ -179,13 +211,22 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     // Swapping tokens under the admission lock keeps a later abort from racing cleanup
     // of the failed handler. Any in-flight abort has already closed admission.
-    private CancellationTokenSource? PrepareRestart(ActorRestart<TMessage, TReply>? restart)
+    private CancellationTokenSource? PrepareRestart(
+        ActorRestart<TMessage, TReply>? restart,
+        ActorFaultException fault
+    )
     {
         lock (_gate)
         {
-            if (_closed || restart is null || !restart.TryReserve(_clock))
+            if (_closed || restart is null)
             {
                 Close();
+                return null;
+            }
+            if (!restart.TryReserve(_clock))
+            {
+                Close();
+                _onRestartLimit?.Invoke(fault);
                 return null;
             }
             var previous = _stopping;
@@ -226,8 +267,8 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             }
             catch (Exception error)
             {
-                var previousStopping = PrepareRestart(restart);
                 var fault = new ActorFaultException(error);
+                var previousStopping = PrepareRestart(restart, fault);
                 if (current.Reply is not null)
                     FailReply(current.Reply, fault);
                 _diagnostics.Fault();
@@ -320,6 +361,17 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         {
             failure = Combine(failure, error);
         }
+        if (_child is { } child)
+        {
+            try
+            {
+                await child.Completion.ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failure = Combine(failure, error);
+            }
+        }
         try
         {
             if (disposeAtExit)
@@ -349,6 +401,8 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         lock (_gate)
         {
             _finishing = true;
+            _child = null;
+            _onRestartLimit = null;
             _stopping.Dispose();
         }
         var release = _release!;

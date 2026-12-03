@@ -1,0 +1,314 @@
+using HostLoom.Actors;
+using Xunit;
+
+namespace HostLoom.Tests;
+
+public sealed class ActorEscalationTests
+{
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static TaskCompletionSource Signal() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private sealed class Worker<T>(Func<T, ValueTask<int>> receive, Func<ValueTask>? dispose = null)
+        : IActor<T, int>,
+            IAsyncDisposable
+    {
+        public ValueTask<int> ReceiveAsync(T message, CancellationToken stopping) =>
+            receive(message);
+
+        public ValueTask DisposeAsync() => dispose?.Invoke() ?? ValueTask.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EleventhChildFaultReachesBusyParentExactlyOnce(bool finalAsk)
+    {
+        await using var system = new ActorSystem(2, 2, Bound, new TestClock());
+        var entered = Signal();
+        var throwFault = Signal();
+        var childAskQueued = Signal();
+        var disposingChild = Signal();
+        var releaseDisposal = Signal();
+        var cause = new FormatException("Eleventh failure.");
+        var generations = 0;
+        var childDisposals = 0;
+        var parentTurns = 0;
+        var parentDisposals = 0;
+        var failedMessages = new List<int>();
+        IActor<int, int> CreateChild()
+        {
+            var generation = ++generations;
+            return new Worker<int>(
+                async message =>
+                {
+                    if (message == -1)
+                        return generation;
+                    failedMessages.Add(message);
+                    if (message == 11)
+                    {
+                        entered.SetResult();
+                        await throwFault.Task.WaitAsync(Bound, Token);
+                        throw cause;
+                    }
+                    throw new FormatException();
+                },
+                async () =>
+                {
+                    if (generation == 11)
+                    {
+                        disposingChild.SetResult();
+                        await releaseDisposal.Task.WaitAsync(Bound, Token);
+                    }
+                    ++childDisposals;
+                }
+            );
+        }
+        var (parent, child) = await system.SpawnOwnedPairAsync<IActorRef<int, int>, int, int, int>(
+            () =>
+                new Worker<IActorRef<int, int>>(
+                    async target =>
+                    {
+                        parentTurns++;
+                        var ask = target.AskAsync(13, Bound, Token).AsTask();
+                        childAskQueued.SetResult();
+                        await Assert
+                            .ThrowsAsync<ActorTerminatedException>(() => ask)
+                            .WaitAsync(Bound, Token);
+                        return 42;
+                    },
+                    () =>
+                    {
+                        Assert.Equal(11, childDisposals);
+                        parentDisposals++;
+                        return ValueTask.CompletedTask;
+                    }
+                ),
+            CreateChild,
+            new ActorRestartOptions(10, TimeSpan.FromMinutes(1))
+        );
+        try
+        {
+            for (var message = 1; message <= 10; message++)
+            {
+                var failed = child.Ref.AskAsync(message, Bound, Token).AsTask();
+                await Assert.ThrowsAsync<ActorFaultException>(() => failed).WaitAsync(Bound, Token);
+                Assert.Equal(
+                    message + 1,
+                    await child.Ref.AskAsync(-1, Bound, Token).AsTask().WaitAsync(Bound, Token)
+                );
+                Assert.Null(parent.ChildEscalation);
+            }
+            Task<int>? lastAsk = null;
+            if (finalAsk)
+                lastAsk = child.Ref.AskAsync(11, Bound, Token).AsTask();
+            else
+                Assert.Equal(ActorAdmission.Accepted, child.Ref.TryTell(11));
+
+            await entered.Task.WaitAsync(Bound, Token);
+            Assert.Equal(ActorAdmission.Accepted, child.Ref.TryTell(12));
+            var active = parent.Ref.AskAsync(child.Ref, Bound, Token).AsTask();
+            await childAskQueued.Task.WaitAsync(Bound, Token);
+            var pending = parent.Ref.AskAsync(child.Ref, Bound, Token).AsTask();
+            Assert.Equal(ActorAdmission.Accepted, parent.Ref.TryTell(child.Ref));
+            Assert.Equal(ActorAdmission.Full, parent.Ref.TryTell(child.Ref));
+            throwFault.SetResult();
+
+            await disposingChild.Task.WaitAsync(Bound, Token);
+            Assert.Equal(42, await active.WaitAsync(Bound, Token));
+            await Assert
+                .ThrowsAsync<ActorTerminatedException>(() => pending)
+                .WaitAsync(Bound, Token);
+            var escalation = Assert.IsType<ActorFaultException>(parent.ChildEscalation);
+            Assert.Same(cause, escalation.InnerException);
+            if (lastAsk is not null)
+                Assert.Same(
+                    escalation,
+                    await Assert
+                        .ThrowsAsync<ActorFaultException>(() => lastAsk)
+                        .WaitAsync(Bound, Token)
+                );
+            Assert.Equal(ActorAdmission.Stopped, parent.Ref.TryTell(child.Ref));
+            Assert.Equal(ActorAdmission.Stopped, child.Ref.TryTell(14));
+            var stop = parent.StopAsync(Token);
+            Assert.False(stop.IsCompleted);
+            Assert.Equal(0, parentDisposals);
+            Assert.Equal(2, system.Snapshot.Actors);
+            releaseDisposal.SetResult();
+            Assert.Same(
+                escalation,
+                await Assert.ThrowsAsync<ActorFaultException>(() => stop).WaitAsync(Bound, Token)
+            );
+            Assert.Same(
+                escalation,
+                await Assert.ThrowsAsync<ActorFaultException>(() => child.Completion)
+            );
+            Assert.Equal(Enumerable.Range(1, 11), failedMessages);
+            Assert.Equal(11, generations);
+            Assert.Equal(11, system.Snapshot.Faults);
+            Assert.Equal(4, system.Snapshot.Discarded);
+            Assert.Equal(1, parentTurns);
+            Assert.Equal(1, parentDisposals);
+            Assert.Equal(0, system.Snapshot.Actors);
+        }
+        finally
+        {
+            throwFault.TrySetResult();
+            releaseDisposal.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task ParentStopBeforeChildFaultJoinsWithoutEscalating()
+    {
+        await using var system = new ActorSystem(2, 1, Bound);
+        var entered = Signal();
+        var release = Signal();
+        var (parent, child) = await system.SpawnOwnedPairAsync<int, int, int, int>(
+            () => new Worker<int>(ValueTask.FromResult),
+            () =>
+                new Worker<int>(async _ =>
+                {
+                    entered.SetResult();
+                    await release.Task.WaitAsync(Bound, Token);
+                    throw new FormatException();
+                }),
+            new(1, Bound)
+        );
+        Assert.Equal(ActorAdmission.Accepted, child.Ref.TryTell(1));
+        await entered.Task.WaitAsync(Bound, Token);
+        var stop = parent.StopAsync(Token);
+        try
+        {
+            Assert.Equal(ActorAdmission.Stopped, child.Ref.TryTell(2));
+            Assert.False(stop.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var fault = await Assert
+            .ThrowsAsync<ActorFaultException>(() => stop)
+            .WaitAsync(Bound, Token);
+        Assert.Same(fault, await Assert.ThrowsAsync<ActorFaultException>(() => child.Completion));
+        Assert.Null(parent.ChildEscalation);
+        Assert.Equal(0, system.Snapshot.Actors);
+    }
+
+    [Fact]
+    public async Task SystemShutdownJoinsChildThroughParentAndPreservesBothCausesOnce()
+    {
+        AggregateException? shutdownFailure = null;
+        try
+        {
+            await using var system = new ActorSystem(2, 1, TimeSpan.Zero);
+            var cleaning = Signal();
+            var release = Signal();
+            var cleanupFailure = new InvalidOperationException("Child disposal failed.");
+            var generation = 0;
+            var (parent, child) = await system.SpawnOwnedPairAsync<int, int, int, int>(
+                () => new Worker<int>(ValueTask.FromResult),
+                () =>
+                {
+                    var current = ++generation;
+                    return new Worker<int>(
+                        _ => throw new FormatException(),
+                        async () =>
+                        {
+                            if (current == 1)
+                                return;
+                            cleaning.SetResult();
+                            await release.Task.WaitAsync(Bound, Token);
+                            throw cleanupFailure;
+                        }
+                    );
+                },
+                new(1, Bound)
+            );
+            var first = child.Ref.AskAsync(1, Bound, Token).AsTask();
+            await Assert.ThrowsAsync<ActorFaultException>(() => first).WaitAsync(Bound, Token);
+            var last = child.Ref.AskAsync(2, Bound, Token).AsTask();
+            var fault = await Assert
+                .ThrowsAsync<ActorFaultException>(() => last)
+                .WaitAsync(Bound, Token);
+            Task stop;
+            try
+            {
+                await cleaning.Task.WaitAsync(Bound, Token);
+                stop = system.StopAsync(Token);
+                Assert.False(stop.IsCompleted);
+                Assert.Same(fault, parent.ChildEscalation);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+            var errors = await Assert
+                .ThrowsAsync<AggregateException>(() => stop)
+                .WaitAsync(Bound, Token);
+            Assert.Same(errors, Assert.Single(stop.Exception!.InnerExceptions));
+            Assert.Collection(
+                errors.InnerExceptions,
+                e => Assert.Same(fault, e),
+                e => Assert.Same(cleanupFailure, e)
+            );
+            Assert.Equal(0, system.Snapshot.Actors);
+            shutdownFailure = errors;
+        }
+        catch (AggregateException error) when (ReferenceEquals(error, shutdownFailure))
+        {
+            // Disposal joins the same completed shutdown.
+        }
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public async Task FailedPairSpawnReleasesReservations(int capacity, bool failChild)
+    {
+        await using var system = new ActorSystem(capacity, 1, Bound);
+        var factories = 0;
+        var disposals = 0;
+        var spawn = system
+            .SpawnOwnedPairAsync<int, int, int, int>(
+                () =>
+                {
+                    factories++;
+                    if (!failChild)
+                        throw new FormatException();
+                    return new Worker<int>(
+                        ValueTask.FromResult,
+                        () =>
+                        {
+                            disposals++;
+                            return ValueTask.CompletedTask;
+                        }
+                    );
+                },
+                () =>
+                {
+                    factories++;
+                    throw new FormatException();
+                },
+                new(1, Bound)
+            )
+            .AsTask();
+        if (capacity < 2)
+            await Assert
+                .ThrowsAsync<InvalidOperationException>(() => spawn)
+                .WaitAsync(Bound, Token);
+        else
+            await Assert.ThrowsAsync<FormatException>(() => spawn).WaitAsync(Bound, Token);
+        Assert.Equal(
+            capacity < 2 ? 0
+                : failChild ? 2
+                : 1,
+            factories
+        );
+        Assert.Equal(failChild ? 1 : 0, disposals);
+        Assert.Equal(0, system.Snapshot.Actors);
+    }
+}

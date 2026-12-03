@@ -50,6 +50,8 @@ public sealed class ActorHandle<TMessage, TReply>
     public bool IsAdmissionOpen => _cell.IsAdmissionOpen;
     public Task Completion => _cell.Completion;
 
+    internal ActorFaultException? ChildEscalation => _cell.ChildEscalation;
+
     public Task StopAsync(CancellationToken cancellationToken = default)
     {
         _cell.Close();

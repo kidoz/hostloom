@@ -3,6 +3,7 @@ namespace HostLoom.Actors;
 internal interface IActorCell
 {
     Task Completion { get; }
+    bool IsOwnedChild { get; }
     void Close();
     void Abort();
 }
@@ -75,7 +76,15 @@ public sealed class ActorSystem : IAsyncDisposable
     )
     {
         ArgumentNullException.ThrowIfNull(create);
-        var cell = Reserve<TMessage, TReply>();
+        return ConstructReserved(Reserve<TMessage, TReply>(), create, restart);
+    }
+
+    private ActorHandle<TMessage, TReply> ConstructReserved<TMessage, TReply>(
+        ActorCell<TMessage, TReply> cell,
+        Func<IActor<TMessage, TReply>> create,
+        ActorRestart<TMessage, TReply>? restart
+    )
+    {
         IActor<TMessage, TReply> actor;
         try
         {
@@ -90,6 +99,70 @@ public sealed class ActorSystem : IAsyncDisposable
         }
 
         return StartReserved(cell, actor, restart);
+    }
+
+    internal async ValueTask<(
+        ActorHandle<TParent, TParentReply> Parent,
+        ActorHandle<TChild, TChildReply> Child
+    )> SpawnOwnedPairAsync<TParent, TParentReply, TChild, TChildReply>(
+        Func<IActor<TParent, TParentReply>> createParent,
+        Func<IActor<TChild, TChildReply>> createChild,
+        ActorRestartOptions options
+    )
+    {
+        ArgumentNullException.ThrowIfNull(createParent);
+        ArgumentNullException.ThrowIfNull(createChild);
+        ArgumentNullException.ThrowIfNull(options);
+        var restart = new ActorRestart<TChild, TChildReply>(
+            options,
+            () => ValueTask.FromResult(createChild())
+        );
+        ActorCell<TParent, TParentReply> parent;
+        ActorCell<TChild, TChildReply> child;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_maxActors - _actors.Count < 2)
+                throw new InvalidOperationException("The actor population limit has been reached.");
+            var pairGate = new Lock();
+            parent = Reserve<TParent, TParentReply>(pairGate);
+            child = Reserve<TChild, TChildReply>(pairGate, parent.StopForChildEscalation);
+            parent.Own(child);
+        }
+
+        IActor<TParent, TParentReply> handler;
+        try
+        {
+            handler =
+                createParent()
+                ?? throw new InvalidOperationException("The actor factory returned null.");
+        }
+        catch
+        {
+            child.Finish(null);
+            parent.Finish(null);
+            throw;
+        }
+
+        parent.Start(handler, null);
+        try
+        {
+            var handle = ConstructReserved(child, createChild, restart);
+            return (new(parent), handle);
+        }
+        catch (Exception construction)
+        {
+            parent.Close();
+            try
+            {
+                await parent.Completion.ConfigureAwait(false);
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException(construction, cleanup);
+            }
+            throw;
+        }
     }
 
     /// <summary>Retains the population reservation until asynchronous construction or failure cleanup finishes.</summary>
@@ -120,7 +193,10 @@ public sealed class ActorSystem : IAsyncDisposable
         return StartReserved(cell, actor, restart);
     }
 
-    private ActorCell<TMessage, TReply> Reserve<TMessage, TReply>()
+    private ActorCell<TMessage, TReply> Reserve<TMessage, TReply>(
+        Lock? gate = null,
+        Action<ActorFaultException>? onRestartLimit = null
+    )
     {
         ActorCell<TMessage, TReply> cell;
         lock (_gate)
@@ -128,7 +204,7 @@ public sealed class ActorSystem : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_closed, this);
             if (_actors.Count >= _maxActors)
                 throw new InvalidOperationException("The actor population limit has been reached.");
-            cell = new(_mailboxCapacity, _clock, _diagnostics, Release);
+            cell = new(_mailboxCapacity, _clock, _diagnostics, Release, gate, onRestartLimit);
             _actors.Add(cell);
             _diagnostics.Reserve();
             return cell;
@@ -178,7 +254,10 @@ public sealed class ActorSystem : IAsyncDisposable
 
     private async Task ShutdownAsync(IActorCell[] cells)
     {
-        var completed = Task.WhenAll(cells.Select(cell => cell.Completion));
+        // Abort reaches every cell. Each parent joins its child, including cleanup failures.
+        var completed = Task.WhenAll(
+            cells.Where(cell => !cell.IsOwnedChild).Select(cell => cell.Completion)
+        );
         try
         {
             if (!completed.IsCompleted)
