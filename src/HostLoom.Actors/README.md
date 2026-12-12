@@ -200,6 +200,14 @@ Use `--dll PATH` to select the built example assembly. Each local process starts
 
 `ActorSystem.Snapshot` reads per-system counters without entering any mailbox. Population includes construction and disposal. Under concurrent activity each field is sampled independently. The `HostLoom.Actors` meter exposes population, queued and executing work, refused sends, discarded items, faults, caller timeouts, queue delay and turn duration. Histogram units are seconds. The instrument names and dimensions carry no message data or actor identifiers.
 
+Two additional counters are available through the meter. `hostloom.actors.late_replies`
+counts successful replies lost after caller timeout or cancellation.
+`hostloom.actors.dead_letters` sums stopped sends, discarded user messages
+and late replies. It excludes `Full` refusals and watch notifications.
+Each discarded ask counts once, even if its caller already timed out.
+Avoid adding the total to its components. These counters retain no payloads.
+[Meter tests](../../tests/HostLoom.Actors.Tests/ActorDiagnosticsTests.cs)
+
 Timing measurements and meter disposal tolerate exceptions from listener callbacks. A failed measurement can be lost. Callbacks run synchronously, so keep them brief to avoid delaying turns or shutdown.
 
 Limits bound the number of owned messages. Choose payload and state limits for the application. For a workload comparison against a private channel consumer, run `dotnet run -c Release --project benchmarks/HostLoom.Benchmarks -- --actor-catalog`. [Comparison harness](../../benchmarks/HostLoom.Benchmarks/ActorCatalogComparison.cs)

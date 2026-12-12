@@ -231,12 +231,12 @@ internal sealed class ActorCell<TMessage, TReply>
             var admission = Admit(new(message, admitted, reply));
             if (admission != ActorAdmission.Accepted)
                 throw new ActorAdmissionException(admission);
-            return WaitForReplyAsync(reply.Task, remaining, cancellationToken);
+            return WaitForReplyAsync(reply, remaining, cancellationToken);
         }
     }
 
     private async ValueTask<TReply> WaitForReplyAsync(
-        Task<TReply> reply,
+        TaskCompletionSource<TReply> reply,
         TimeSpan remaining,
         CancellationToken cancellationToken
     )
@@ -244,14 +244,28 @@ internal sealed class ActorCell<TMessage, TReply>
         try
         {
             return await reply
-                .WaitAsync(remaining, _clock, cancellationToken)
+                .Task.WaitAsync(remaining, _clock, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
             _diagnostics.Timeout();
+            AbandonReply(reply);
             throw;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            AbandonReply(reply);
+            throw;
+        }
+    }
+
+    private void AbandonReply(TaskCompletionSource<TReply> reply)
+    {
+        // Only the reply is abandoned. If the handler won the race after the
+        // wait expired, count its result here. Otherwise the handler counts it.
+        if (!reply.TrySetCanceled() && reply.Task.IsCompletedSuccessfully)
+            _diagnostics.LateReply();
     }
 
     private ActorAdmission Admit(Envelope envelope)
@@ -337,9 +351,8 @@ internal sealed class ActorCell<TMessage, TReply>
 
     private static void FailReply(TaskCompletionSource<TReply> reply, Exception error)
     {
-        reply.SetException(error);
-        // A caller may already have abandoned its wait.
-        _ = reply.Task.Exception;
+        if (reply.TrySetException(error))
+            _ = reply.Task.Exception;
     }
 
     // Swapping tokens under the admission lock keeps a later abort from racing cleanup
@@ -431,14 +444,15 @@ internal sealed class ActorCell<TMessage, TReply>
                 var value = await actor
                     .ReceiveAsync(message, _stopping.Token)
                     .ConfigureAwait(false);
-                current.Reply?.SetResult(value);
+                if (current.Reply is { } reply && !reply.TrySetResult(value))
+                    _diagnostics.LateReply();
             }
             catch (OperationCanceledException error)
                 when (_stopping.IsCancellationRequested
                     && error.CancellationToken == _stopping.Token
                 )
             {
-                current.Reply?.SetCanceled(_stopping.Token);
+                current.Reply?.TrySetCanceled(_stopping.Token);
             }
             catch (Exception error)
             {

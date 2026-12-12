@@ -24,6 +24,7 @@ internal sealed class ActorDiagnostics : IDisposable
         _full,
         _stopped,
         _discarded,
+        _lateReplies,
         _faults,
         _timeouts;
 
@@ -46,6 +47,17 @@ internal sealed class ActorDiagnostics : IDisposable
         _meter.CreateObservableCounter(
             "hostloom.actors.discarded",
             () => Volatile.Read(ref _discarded)
+        );
+        _meter.CreateObservableCounter(
+            "hostloom.actors.late_replies",
+            () => Volatile.Read(ref _lateReplies)
+        );
+        _meter.CreateObservableCounter(
+            "hostloom.actors.dead_letters",
+            () =>
+                Volatile.Read(ref _stopped)
+                + Volatile.Read(ref _discarded)
+                + Volatile.Read(ref _lateReplies)
         );
         _meter.CreateObservableCounter("hostloom.actors.faults", () => Volatile.Read(ref _faults));
         _meter.CreateObservableCounter(
@@ -112,6 +124,8 @@ internal sealed class ActorDiagnostics : IDisposable
     internal void Fault() => Interlocked.Increment(ref _faults);
 
     internal void Timeout() => Interlocked.Increment(ref _timeouts);
+
+    internal void LateReply() => Interlocked.Increment(ref _lateReplies);
 
     internal void Discard()
     {

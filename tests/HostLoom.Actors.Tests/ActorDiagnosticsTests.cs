@@ -177,7 +177,13 @@ public sealed class ActorDiagnosticsTests
         );
         listener.Start();
 
-        void AssertMailboxCounts(long population, long queued, long executing, long timeouts)
+        void AssertMailboxCounts(
+            long population,
+            long queued,
+            long executing,
+            long timeouts,
+            long late = 0
+        )
         {
             observations.Clear();
             listener.RecordObservableInstruments();
@@ -204,6 +210,8 @@ public sealed class ActorDiagnosticsTests
             Assert.Equal(queued, counts["hostloom.actors.queued"]);
             Assert.Equal(executing, counts["hostloom.actors.executing"]);
             Assert.Equal(timeouts, counts["hostloom.actors.ask_timeouts"]);
+            Assert.Equal(late, counts["hostloom.actors.late_replies"]);
+            Assert.Equal(late, counts["hostloom.actors.dead_letters"]);
             Assert.Equal(1, counts["hostloom.actors.full"]);
             Assert.Equal(0, counts["hostloom.actors.discarded"]);
             Assert.Equal(0, counts["hostloom.actors.faults"]);
@@ -236,7 +244,7 @@ public sealed class ActorDiagnosticsTests
 
         await actor.StopAsync(token).WaitAsync(Bound, token);
         Assert.Equal([1, 2], probe.Entries);
-        AssertMailboxCounts(population: 0, queued: 0, executing: 0, timeouts: 1);
+        AssertMailboxCounts(population: 0, queued: 0, executing: 0, timeouts: 1, late: 1);
         Assert.All(
             timings,
             sample =>
@@ -278,6 +286,127 @@ public sealed class ActorDiagnosticsTests
                 .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
                 .Order(StringComparer.Ordinal)
         );
+    }
+
+    [Fact]
+    public async Task PriorityStopCountsAbandonedWorkOnceWithUntaggedCounters()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var listener = new MeterListener();
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Meter.Name == "HostLoom.Actors" && instrument is ObservableCounter<long>)
+                owner.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, tags, _) =>
+            {
+                AssertUntagged(instrument, tags.Length);
+                counts[instrument.Name] = value;
+            }
+        );
+        listener.Start();
+        await using var system = new ActorSystem(1, 2, Bound);
+        var probe = new ActorTestProbe<int, int>(1, Bound, x => x);
+        var owner = system.Spawn<int, int>(() => probe);
+        using var cancel = new CancellationTokenSource();
+        var active = owner.Ref.AskAsync(1, Bound, cancel.Token).AsTask();
+        try
+        {
+            await probe.WaitForFirstEntryAsync(token);
+            var queued = owner.Ref.AskAsync(2, Bound, cancel.Token).AsTask();
+            Assert.Equal(ActorAdmission.Accepted, owner.Ref.TryTell(3));
+            Assert.Equal(ActorAdmission.Full, owner.Ref.TryTell(4));
+            var waiting = owner.Ref.TellAsync(5, token).AsTask();
+            await cancel.CancelAsync();
+            await Assert
+                .ThrowsAnyAsync<OperationCanceledException>(() => active)
+                .WaitAsync(Bound, token);
+            await Assert
+                .ThrowsAnyAsync<OperationCanceledException>(() => queued)
+                .WaitAsync(Bound, token);
+            var stop = owner.StopAfterCurrentTurnAsync(token);
+            Assert.Equal(ActorAdmission.Stopped, await waiting.WaitAsync(Bound, token));
+            listener.RecordObservableInstruments();
+            Assert.Equal(2, counts["hostloom.actors.discarded"]);
+            Assert.Equal(1, counts["hostloom.actors.stopped_sends"]);
+            Assert.Equal(0, counts["hostloom.actors.late_replies"]);
+            Assert.Equal(3, counts["hostloom.actors.dead_letters"]);
+            probe.Release();
+            await stop.WaitAsync(Bound, token);
+            listener.RecordObservableInstruments();
+            Assert.Equal(1, counts["hostloom.actors.late_replies"]);
+            Assert.Equal(4, counts["hostloom.actors.dead_letters"]);
+            Assert.Equal(0, counts["hostloom.actors.faults"]);
+        }
+        finally
+        {
+            probe.Release();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplyRacingAbandonmentCountsOnlySuccessfulRepliesLostToTheCaller(bool timeout)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var listener = new MeterListener();
+        long late = -1;
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Name == "hostloom.actors.late_replies")
+                owner.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, _, _) => late = value);
+        listener.Start();
+        var clock = new TestClock();
+        await using var system = new ActorSystem(1, 1, Bound, clock);
+        var abandoned = 0;
+        for (var round = 0; round < 64; round++)
+        {
+            using var cancel = new CancellationTokenSource();
+            var probe = new ActorTestProbe<int, int>(1, Bound, x => x);
+            var owner = system.Spawn<int, int>(() => probe);
+            var reply = owner.Ref.AskAsync(round, Bound, cancel.Token).AsTask();
+            await probe.WaitForFirstEntryAsync(token);
+            var start = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            async Task ReleaseAsync()
+            {
+                await start.Task.WaitAsync(Bound, token);
+                probe.Release();
+            }
+            async Task AbandonAsync()
+            {
+                await start.Task.WaitAsync(Bound, token);
+                if (timeout)
+                    clock.Advance(Bound);
+                else
+                    await cancel.CancelAsync();
+            }
+            var race = Task.WhenAll(ReleaseAsync(), AbandonAsync());
+            start.SetResult();
+            await race.WaitAsync(Bound, token);
+            await owner.StopAfterCurrentTurnAsync(token).WaitAsync(Bound, token);
+            var error = await Record.ExceptionAsync(() => reply).AsTask().WaitAsync(Bound, token);
+            if (error is null)
+                Assert.Equal(round, await reply);
+            else
+            {
+                if (timeout)
+                    Assert.IsType<TimeoutException>(error);
+                else
+                    Assert.IsAssignableFrom<OperationCanceledException>(error);
+                abandoned++;
+            }
+        }
+        listener.RecordObservableInstruments();
+        Assert.Equal(abandoned, late);
+        Assert.Equal(timeout ? abandoned : 0, system.Snapshot.Timeouts);
+        Assert.Equal(0, system.Snapshot.Faults);
     }
 
     private static void AssertUntagged(Instrument instrument, int measurementTags)
