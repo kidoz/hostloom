@@ -31,6 +31,40 @@ public sealed class ActorSystemTests
     }
 
     [Fact]
+    public async Task EightProducersReachOneMillionIncrementsWithoutRefusals()
+    {
+        const int producers = 8;
+        const int batches = 1_000;
+        const int batchSize = 125;
+        // A FIFO read acknowledges each producer's batch. No producer can have
+        // more than one batch and its read outstanding, even if the actor stalls.
+        await using var system = new ActorSystem(1, producers * (batchSize + 1), Bound);
+        var count = 0;
+        var actor = system.Spawn<int, int>(() =>
+            new Worker((delta, _) => ValueTask.FromResult(count += delta))
+        );
+        var start = Signal();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        var writers = Enumerable.Range(0, producers).Select(_ => ProduceAsync()).ToArray();
+        start.SetResult();
+        await Task.WhenAll(writers).WaitAsync(deadline.Token);
+        Assert.Equal(1_000_000, await actor.Ref.AskAsync(0, Bound, Token));
+        Assert.Equal(0, system.Snapshot.Full);
+
+        async Task ProduceAsync()
+        {
+            await start.Task.WaitAsync(deadline.Token);
+            for (var batch = 0; batch < batches; batch++)
+            {
+                for (var item = 0; item < batchSize; item++)
+                    Assert.Equal(ActorAdmission.Accepted, actor.Ref.TryTell(1));
+                await actor.Ref.AskAsync(0, Bound, deadline.Token);
+            }
+        }
+    }
+
+    [Fact]
     public async Task BoundedActor_OwnsStateAcrossAwait_AndDrainsAdmittedWork()
     {
         await using var system = new ActorSystem(2, 2, Bound);
