@@ -74,9 +74,10 @@ internal sealed class ActorDiagnostics : IDisposable
 
     internal void Enqueue() => Interlocked.Increment(ref _queued);
 
-    internal void BeginTurn()
+    internal void BeginTurn(bool notification)
     {
-        Interlocked.Decrement(ref _queued);
+        if (!notification)
+            Interlocked.Decrement(ref _queued);
         Interlocked.Increment(ref _executing);
     }
 

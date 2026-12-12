@@ -12,6 +12,7 @@ internal interface IActorCell
 public sealed class ActorSystem : IAsyncDisposable
 {
     private readonly Lock _gate = new();
+    private readonly Lock _watchGate = new();
     private readonly HashSet<IActorCell> _actors = [];
     private readonly int _maxActors;
     private readonly int _mailboxCapacity;
@@ -308,6 +309,7 @@ public sealed class ActorSystem : IAsyncDisposable
                 throw new InvalidOperationException("The actor population limit has been reached.");
             cell = new(
                 _mailboxCapacity,
+                _watchGate,
                 _clock,
                 _diagnostics,
                 releaseChild ?? Release,

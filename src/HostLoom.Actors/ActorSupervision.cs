@@ -16,8 +16,8 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
 
     internal ActorRestartOptions Options { get; } = options;
 
-    internal Member? Reserve() =>
-        scope == ActorSupervisionScope.OneForOne ? null : new Member(this);
+    internal Member? Reserve(Action wake) =>
+        scope == ActorSupervisionScope.OneForOne ? null : new Member(this, wake);
 
     private void Request(Member source)
     {
@@ -49,15 +49,16 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
     internal sealed class Member
     {
         private readonly ActorSupervision _supervisor;
-        private TaskCompletionSource<bool>? _idle;
         private TaskCompletionSource? _ready;
 
-        internal Member(ActorSupervision supervisor)
+        internal Member(ActorSupervision supervisor, Action wake)
         {
             _supervisor = supervisor;
+            Wake = wake;
             Position = supervisor._members.AddLast(this);
         }
 
+        internal Action Wake { get; }
         internal LinkedListNode<Member> Position { get; }
         internal bool Published { get; set; }
         internal bool Pending { get; set; }
@@ -66,20 +67,6 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
         {
             if (!Pending)
                 _supervisor.Request(this);
-        }
-
-        // A restart is control state. Waking an idle reader consumes no mailbox
-        // capacity and does not enqueue a synthetic user message.
-        internal ValueTask<bool> WaitForWork()
-        {
-            _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            return new(_idle.Task);
-        }
-
-        internal void Wake()
-        {
-            _idle?.SetResult(true);
-            _idle = null;
         }
 
         internal Task ReplacementReady()
@@ -107,7 +94,6 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
             if (Pending && _ready is null)
                 _supervisor.Arrive();
             Resume();
-            Wake();
         }
     }
 }

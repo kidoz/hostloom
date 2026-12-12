@@ -71,6 +71,26 @@ public sealed class ActorHandle<TMessage, TReply>
     internal void SuperviseChildren(ActorSupervisionScope scope, ActorRestartOptions options) =>
         _cell.SuperviseChildren(scope, options);
 
+    internal WatchResult Watch<TTarget, TResult>(
+        ActorHandle<TTarget, TResult> target,
+        Func<Terminated<TTarget, TResult>, TMessage> adapt
+    )
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(adapt);
+        var cell = target.Cell;
+        return _cell.Watch(
+            cell.Lifetime,
+            () => adapt(new(cell, cell.Completion.Exception?.InnerException))
+        );
+    }
+
+    internal bool Unwatch<TTarget, TResult>(ActorHandle<TTarget, TResult> target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return _cell.Unwatch(target.Cell.Lifetime);
+    }
+
     public Task StopAsync(CancellationToken cancellationToken = default)
     {
         _cell.Close();

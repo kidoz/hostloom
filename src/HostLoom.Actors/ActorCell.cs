@@ -19,9 +19,9 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private readonly TimeProvider _clock;
     private readonly ActorDiagnostics _diagnostics;
     private CancellationTokenSource _stopping = new();
-    private readonly TaskCompletionSource _completion = new(
-        TaskCreationOptions.RunContinuationsAsynchronously
-    );
+    private readonly int _watchCapacity;
+    private ActorWatches<TMessage>? _watches;
+    private TaskCompletionSource? _idle;
     private Action<ActorCell<TMessage, TReply>, Exception?>? _release;
     private Task? _abortCallbacks;
     private TaskCompletionSource? _admissionClosed;
@@ -30,6 +30,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     internal ActorCell(
         int capacity,
+        Lock watchGate,
         TimeProvider clock,
         ActorDiagnostics diagnostics,
         Action<ActorCell<TMessage, TReply>, Exception?> release,
@@ -38,6 +39,8 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         bool owned
     )
     {
+        Lifetime = new(watchGate);
+        _watchCapacity = capacity;
         _mailbox = Channel.CreateBounded<Envelope>(
             new BoundedChannelOptions(capacity)
             {
@@ -53,7 +56,27 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         _release = release;
     }
 
-    public Task Completion => _completion.Task;
+    internal ActorLifetime Lifetime { get; }
+    public Task Completion => Lifetime.Completion;
+
+    internal WatchResult Watch(ActorLifetime target, Func<TMessage> adapt)
+    {
+        if (target == Lifetime || target.Gate != Lifetime.Gate)
+            throw new ArgumentException("Watch another actor in the same system.", nameof(target));
+        lock (_gate)
+        {
+            if (_closed)
+                return WatchResult.Stopped;
+            _watches ??= new(Lifetime.Gate, _watchCapacity, Wake);
+            return _watches.Watch(target, adapt);
+        }
+    }
+
+    internal bool Unwatch(ActorLifetime target)
+    {
+        lock (_gate)
+            return _watches?.Unwatch(target) == true;
+    }
 
     public bool IsOwnedChild { get; }
 
@@ -79,7 +102,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         }
     }
 
-    internal void Join(ActorSupervision supervision) => _sibling = supervision.Reserve();
+    internal void Join(ActorSupervision supervision) => _sibling = supervision.Reserve(Wake);
 
     internal ActorFaultException? ChildEscalation
     {
@@ -191,7 +214,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             return ActorAdmission.Full;
         }
         _diagnostics.Enqueue();
-        _sibling?.Wake();
+        Wake();
         return ActorAdmission.Accepted;
     }
 
@@ -202,12 +225,14 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             if (_closed)
                 return;
             _closed = true;
+            _watches?.Close();
             LeaveSupervision();
             if (_children is not null)
                 foreach (var child in _children.Values)
                     child.Close();
             _admissionClosed?.TrySetResult();
             _mailbox.Writer.TryComplete();
+            Wake();
         }
     }
 
@@ -231,6 +256,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     private void DiscardQueued()
     {
+        _watches = null;
         while (_mailbox.Reader.TryRead(out var pending))
         {
             _diagnostics.Discard();
@@ -278,18 +304,12 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         return previous;
     }
 
-    private ValueTask<bool> WaitForTurnAsync()
+    // Termination publication holds only the watch lock. Signal the reader
+    // without entering a second actor's admission lock.
+    private void Wake()
     {
-        if (_sibling is not { } sibling)
-            return _mailbox.Reader.WaitToReadAsync();
-        lock (_gate)
-        {
-            if (_closed)
-                return _mailbox.Reader.WaitToReadAsync();
-            if (sibling.Pending || _mailbox.Reader.TryPeek(out _))
-                return ValueTask.FromResult(true);
-            return sibling.WaitForWork();
-        }
+        if (Volatile.Read(ref _idle) is not null)
+            Interlocked.Exchange(ref _idle, null)?.TrySetResult();
     }
 
     private async Task<(
@@ -298,22 +318,43 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     )?> RunMailboxAsync(IActor<TMessage, TReply> actor, ActorRestart<TMessage, TReply>? restart)
     {
         var batch = 0;
-        while (await WaitForTurnAsync().ConfigureAwait(false))
+        while (true)
         {
-            Envelope current;
+            Envelope current = default;
+            Func<TMessage>? notification;
+            Task? wait = null;
             lock (_gate)
             {
                 if (_sibling is { Pending: true })
                     return (null, ReplaceStoppingToken());
-                if (!_mailbox.Reader.TryRead(out current))
-                    continue;
-                _diagnostics.BeginTurn();
+                notification = _watches?.Take();
+                if (notification is null && !_mailbox.Reader.TryRead(out current))
+                {
+                    if (_closed)
+                        return null;
+                    var idle = new TaskCompletionSource(
+                        TaskCreationOptions.RunContinuationsAsynchronously
+                    );
+                    Volatile.Write(ref _idle, idle);
+                    // A watch can commit between Take and arming the signal.
+                    if (_watches?.HasPending == true)
+                        Wake();
+                    wait = idle.Task;
+                }
+                else
+                    _diagnostics.BeginTurn(notification is not null);
+            }
+            if (wait is not null)
+            {
+                await wait.ConfigureAwait(false);
+                continue;
             }
             var started = _clock.GetTimestamp();
             try
             {
+                var message = notification is null ? current.Message : notification();
                 var value = await actor
-                    .ReceiveAsync(current.Message, _stopping.Token)
+                    .ReceiveAsync(message, _stopping.Token)
                     .ConfigureAwait(false);
                 current.Reply?.SetResult(value);
             }
@@ -338,10 +379,11 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             finally
             {
                 _diagnostics.EndTurn();
-                _diagnostics.RecordTurn(
-                    _clock.GetElapsedTime(current.Admitted, started),
-                    _clock.GetElapsedTime(started)
-                );
+                if (notification is null)
+                    _diagnostics.RecordTurn(
+                        _clock.GetElapsedTime(current.Admitted, started),
+                        _clock.GetElapsedTime(started)
+                    );
             }
             if (++batch == 64)
             {
@@ -349,7 +391,6 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                 await Task.Yield();
             }
         }
-        return null;
     }
 
     private async ValueTask<bool> WaitToRestartAsync(TimeSpan backoff)
@@ -480,14 +521,5 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     }
 
     // Called under the population lock. Continuations always run asynchronously.
-    internal void PublishCompletion(Exception? failure)
-    {
-        if (failure is null)
-            _completion.SetResult();
-        else
-        {
-            _completion.SetException(failure);
-            _ = Completion.Exception;
-        }
-    }
+    internal void PublishCompletion(Exception? failure) => Lifetime.Publish(failure);
 }

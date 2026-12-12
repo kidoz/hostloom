@@ -73,6 +73,26 @@ construction fails during replacement, that child terminates, its queued asks
 receive `ActorTerminatedException` and the surviving children can continue.
 [Sibling supervision tests](../../tests/HostLoom.Actors.Tests/ActorSupervisionTests.cs)
 
+### Internal Death Watch trial
+
+An actor can watch another mailbox in the same system. Each accepted watch
+commits one typed `Terminated` notification when the target finishes cleanup,
+including when registration happens after completion. The notification carries
+the original reference and any terminal failure. A handler restart preserves
+the watch. Reusing the target's name cannot redirect it.
+
+Each watcher has a separate limit equal to its user mailbox capacity. Live
+watches and pending notifications share that limit. A duplicate registration
+returns `AlreadyWatching` until the notification is taken or the watch is
+cancelled. `Unwatch` returns true only if it prevented notification.
+
+The watcher completes its active turn before adapting the notification to
+its own message type. Notifications take priority over queued user messages
+even when the user mailbox is full. A failing adapter faults the watcher
+and consumes the notification once. Graceful close cancels live watches
+and drains committed notifications. Abort or terminal watcher failure can
+discard pending work. [Death Watch tests](../../tests/HostLoom.Actors.Tests/ActorWatchTests.cs)
+
 ## Generic host
 
 Register `AddLocalActorSystem` before services that start sending during host startup. Call `AddLocalActor<TMessage,TReply,TActor>()` for each distinct protocol. Consumers can inject `IActorRef<TMessage,TReply>` during construction and send after startup. After startup the owner can resolve its `ActorHandle<TMessage,TReply>` to observe terminal faults or initiate a drain. Each registration owns a DI scope until its actor terminates. Applications that need several actors with identical protocols can spawn them directly and keep the resulting references.
