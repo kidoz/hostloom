@@ -36,7 +36,7 @@ jobs:
       - run: dotnet test --solution HostLoom.Core.slnf -c Release --no-build --no-restore
       - name: Validate package compatibility
         run: dotnet pack HostLoom.Core.slnf -c Release --no-build --no-restore -o artifacts/packages
-      - name: Execute all Native AOT samples
+      - name: Execute core Native AOT samples
         shell: bash
         run: |
           set -euo pipefail
@@ -61,6 +61,10 @@ jobs:
           global-json-file: global.json
       - run: dotnet restore HostLoom.Experimental.slnf --locked-mode
       - run: dotnet test --solution HostLoom.Experimental.slnf -c Release --no-restore
+      - name: Run the local actor kernel under Native AOT
+        run: |
+          dotnet publish examples/HostLoom.Examples.ActorsAot -c Release -r linux-x64 --no-restore -o artifacts/aot/Actors
+          artifacts/aot/Actors/HostLoom.Examples.ActorsAot
 
   python:
     runs-on: ubuntu-latest

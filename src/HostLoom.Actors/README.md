@@ -179,6 +179,29 @@ Completion preserves the hook error alongside any unresolved turn or cleanup
 failure. Grace expiry signals initialization through its stopping token.
 Cleanup can outlast grace. [Lifecycle tests](../../tests/HostLoom.Actors.Tests/ActorLifecycleTests.cs)
 
+## Native AOT feasibility check
+
+The [counter example](../../examples/HostLoom.Examples.ActorsAot/Program.cs)
+references only the experimental actor kernel. It treats trimming and Native
+AOT warnings as errors. To run it on Apple silicon with the native build
+tools installed, start at the repository root.
+
+```sh
+dotnet restore examples/HostLoom.Examples.ActorsAot --locked-mode
+dotnet publish examples/HostLoom.Examples.ActorsAot -c Release -r osx-arm64 --no-restore -o artifacts/aot/Actors
+artifacts/aot/Actors/HostLoom.Examples.ActorsAot
+```
+
+The example holds an ask across an await and queues a tell in the only
+mailbox slot. It checks that further sends report `Full` and that starting
+a graceful stop closes admission. The ask must return 3, the queued tell
+must bring the count to 7, and asynchronous cleanup must run exactly once.
+The executable exits with an error if any check fails.
+
+The experimental CI job uses `linux-x64` on Linux. A passing run covers
+this scenario on the tested platform only. Generic hosting and dependency
+injection need separate verification.
+
 ## Generic host
 
 Register `AddLocalActorSystem` before services that start sending during host startup. Call `AddLocalActor<TMessage,TReply,TActor>()` for each distinct protocol. Consumers can inject `IActorRef<TMessage,TReply>` during construction and send after startup. After startup the owner can resolve its `ActorHandle<TMessage,TReply>` to observe terminal faults or initiate a drain. Each registration owns a DI scope until its actor terminates. Applications that need several actors with identical protocols can spawn them directly and keep the resulting references.

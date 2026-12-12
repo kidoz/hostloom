@@ -209,7 +209,7 @@ var reply = await client.GetResponseAsync("greetings", new GetGreeting("Ada"), c
 
 ## Process-local actors
 
-The experimental actor kernel gives in-memory state one owner across asynchronous messages. Typed references support bounded sends and request/reply. The runnable catalog example queries an actor through a HostLoom request handler. [Actor prototype and example](src/HostLoom.Actors/README.md)
+The experimental actor kernel gives in-memory state one owner across asynchronous messages. Typed references support bounded sends and request/reply. The [catalog example](src/HostLoom.Actors/README.md) queries an actor through a HostLoom request handler. A separate [Native AOT check](src/HostLoom.Actors/README.md#native-aot-feasibility-check) exercises the kernel in isolation.
 
 ## Publish and subscribe
 
