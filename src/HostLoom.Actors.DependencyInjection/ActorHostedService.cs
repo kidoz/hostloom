@@ -6,7 +6,7 @@ namespace HostLoom.Actors.DependencyInjection;
 
 internal interface IActorRegistration
 {
-    ValueTask StartAsync(ActorSystem system);
+    ValueTask StartAsync(ActorSystem system, CancellationToken cancellationToken);
 }
 
 // This sender may outlive the host. Keep the service provider and construction scope off it.
@@ -36,11 +36,12 @@ internal sealed class ActorRegistration<TMessage, TReply>(
 {
     internal HostedActorRef<TMessage, TReply> Reference { get; } = new();
 
-    public async ValueTask StartAsync(ActorSystem system)
+    public async ValueTask StartAsync(ActorSystem system, CancellationToken cancellationToken)
     {
         var handle = await system
             .SpawnAsync<TMessage, TReply>(CreateAsync, restart)
             .ConfigureAwait(false);
+        await handle.Cell.WaitForStartAsync(cancellationToken).ConfigureAwait(false);
         Reference.Bind(handle);
     }
 
@@ -52,7 +53,9 @@ internal sealed class ActorRegistration<TMessage, TReply>(
             var actor = scope.ServiceProvider.GetRequiredKeyedService<IActor<TMessage, TReply>>(
                 key
             );
-            return new ScopedActor(actor, scope);
+            return actor is IActorLifecycle lifecycle
+                ? new ScopedLifecycleActor(actor, scope, lifecycle)
+                : new ScopedActor(actor, scope);
         }
         catch (Exception construction)
         {
@@ -68,7 +71,7 @@ internal sealed class ActorRegistration<TMessage, TReply>(
         }
     }
 
-    private sealed class ScopedActor(IActor<TMessage, TReply> actor, AsyncServiceScope scope)
+    private class ScopedActor(IActor<TMessage, TReply> actor, AsyncServiceScope scope)
         : IActor<TMessage, TReply>,
             IAsyncDisposable
     {
@@ -76,6 +79,24 @@ internal sealed class ActorRegistration<TMessage, TReply>(
             actor.ReceiveAsync(message, stopping);
 
         public ValueTask DisposeAsync() => scope.DisposeAsync();
+    }
+
+    private sealed class ScopedLifecycleActor(
+        IActor<TMessage, TReply> actor,
+        AsyncServiceScope scope,
+        IActorLifecycle lifecycle
+    ) : ScopedActor(actor, scope), IActorLifecycle
+    {
+        public ValueTask PreStartAsync(CancellationToken stopping) =>
+            lifecycle.PreStartAsync(stopping);
+
+        public ValueTask PreRestartAsync(ActorFaultException reason) =>
+            lifecycle.PreRestartAsync(reason);
+
+        public ValueTask PostRestartAsync(ActorFaultException reason, CancellationToken stopping) =>
+            lifecycle.PostRestartAsync(reason, stopping);
+
+        public ValueTask PostStopAsync() => lifecycle.PostStopAsync();
     }
 }
 
@@ -96,7 +117,7 @@ internal sealed class ActorHostedService(
             foreach (var registration in registrations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await registration.StartAsync(system).ConfigureAwait(false);
+                await registration.StartAsync(system, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception startup)

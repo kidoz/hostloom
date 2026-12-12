@@ -6,6 +6,16 @@ public interface IActor<in TMessage, TReply>
     ValueTask<TReply> ReceiveAsync(TMessage message, CancellationToken stopping);
 }
 
+// Internal trial. The reader serializes hooks with turns and owns cleanup.
+internal interface IActorLifecycle
+{
+    ValueTask PreStartAsync(CancellationToken stopping) => ValueTask.CompletedTask;
+    ValueTask PreRestartAsync(ActorFaultException reason) => ValueTask.CompletedTask;
+    ValueTask PostRestartAsync(ActorFaultException reason, CancellationToken stopping) =>
+        PreStartAsync(stopping);
+    ValueTask PostStopAsync() => ValueTask.CompletedTask;
+}
+
 /// <summary>Sends immutable messages to one live or terminated incarnation.</summary>
 public interface IActorRef<in TMessage, TReply>
 {

@@ -93,6 +93,28 @@ and consumes the notification once. Graceful close cancels live watches
 and drains committed notifications. Abort or terminal watcher failure can
 discard pending work. [Death Watch tests](../../tests/HostLoom.Actors.Tests/ActorWatchTests.cs)
 
+### Internal lifecycle hooks
+
+The internal `IActorLifecycle` trial runs each hook on the mailbox reader,
+outside admission locks. A direct spawn can accept work while `PreStartAsync`
+runs. The first turn waits for initialization. Hosted startup waits for
+initialization before binding the registration's reference.
+
+On restart, the old handler awaits `PreRestartAsync` before disposal. The
+replacement awaits `PostRestartAsync`, which calls `PreStartAsync` by default.
+Both hooks receive the triggering `ActorFaultException`. Selected siblings
+wait for replacement initialization before resuming turns.
+
+At termination the reader joins its children, awaits `PostStopAsync` on
+the remaining handler and disposes it before publishing completion or
+notifying watchers. A handler already retired for replacement receives
+no further calls, even if shutdown prevents the replacement.
+
+A failed hook ends the actor. Queued asks receive `ActorTerminatedException`.
+Completion preserves the hook error alongside any unresolved turn or cleanup
+failure. Grace expiry signals initialization through its stopping token.
+Cleanup can outlast grace. [Lifecycle tests](../../tests/HostLoom.Actors.Tests/ActorLifecycleTests.cs)
+
 ## Generic host
 
 Register `AddLocalActorSystem` before services that start sending during host startup. Call `AddLocalActor<TMessage,TReply,TActor>()` for each distinct protocol. Consumers can inject `IActorRef<TMessage,TReply>` during construction and send after startup. After startup the owner can resolve its `ActorHandle<TMessage,TReply>` to observe terminal faults or initiate a drain. Each registration owns a DI scope until its actor terminates. Applications that need several actors with identical protocols can spawn them directly and keep the resulting references.

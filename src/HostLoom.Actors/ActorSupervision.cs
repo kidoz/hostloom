@@ -19,16 +19,16 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
     internal Member? Reserve(Action wake) =>
         scope == ActorSupervisionScope.OneForOne ? null : new Member(this, wake);
 
-    private void Request(Member source)
+    private void Request(Member source, ActorFaultException reason)
     {
         // Reservation order survives out-of-order publication and name reuse.
         var first = scope == ActorSupervisionScope.AllForOne ? _members.First : source.Position;
         for (var node = first; node is not null; node = node.Next)
         {
             var member = node.Value;
-            if (member.Published && !member.Pending)
+            if (member.Published && member.RestartReason is null)
             {
-                member.Pending = true;
+                member.RestartReason = reason;
                 _replacing++;
                 member.Wake();
             }
@@ -41,7 +41,7 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
             return;
 
         // No replacement may start a user turn while another selected sibling
-        // is still in its old turn, in cleanup, in backoff or in its factory.
+        // is still in its old turn, in cleanup, in backoff or initializing its replacement.
         foreach (var member in _members)
             member.Resume();
     }
@@ -61,17 +61,17 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
         internal Action Wake { get; }
         internal LinkedListNode<Member> Position { get; }
         internal bool Published { get; set; }
-        internal bool Pending { get; set; }
+        internal ActorFaultException? RestartReason { get; set; }
 
-        internal void Fault()
+        internal void Fault(ActorFaultException reason)
         {
-            if (!Pending)
-                _supervisor.Request(this);
+            if (RestartReason is null)
+                _supervisor.Request(this, reason);
         }
 
         internal Task ReplacementReady()
         {
-            if (!Pending)
+            if (RestartReason is null)
                 return Task.CompletedTask;
             var ready = new TaskCompletionSource(
                 TaskCreationOptions.RunContinuationsAsynchronously
@@ -83,7 +83,7 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
 
         internal void Resume()
         {
-            Pending = false;
+            RestartReason = null;
             _ready?.SetResult();
             _ready = null;
         }
@@ -91,7 +91,7 @@ internal sealed class ActorSupervision(ActorSupervisionScope scope, ActorRestart
         internal void Leave()
         {
             _supervisor._members.Remove(Position);
-            if (Pending && _ready is null)
+            if (RestartReason is not null && _ready is null)
                 _supervisor.Arrive();
             Resume();
         }
