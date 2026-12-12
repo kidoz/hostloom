@@ -169,6 +169,11 @@ Filters registered with `ConfigureReceivePipeline` observe:
 | `RequestReceiveContext` | — |
 | `EventReceiveContext` | adds `string Subscription` |
 
+If a request waits in a filter and the kill switch trips before the request
+reaches the handler pipeline, the switch can still refuse it. The transport
+retains the request for retry. Once execution begins, a suspension from a
+nested operation follows the normal request fault path.
+
 ## Outbox
 
 `UseOutbox<TStore>()` routes every `IPublishEndpoint.PublishAsync` through an

@@ -91,11 +91,14 @@ internal sealed class KillSwitchFilter : IFilter<ReceiveContext>
         var now = _clock.GetUtcNow();
         if (_admission.TryGetSuspension(destination, now, out var resumeAt))
         {
-            throw new ReceiveSuspendedException(
+            var refusal = new ReceiveSuspendedException(
                 context.Destination,
                 destination.Subscription,
                 resumeAt
             );
+            if (context is RequestReceiveContext request)
+                request.AdmissionRefusal = refusal;
+            throw refusal;
         }
 
         try

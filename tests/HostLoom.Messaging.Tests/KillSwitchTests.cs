@@ -1,14 +1,126 @@
 using HostLoom;
 using HostLoom.Conformance;
+using HostLoom.Pipelines;
 using HostLoom.Transport.InMemory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
+using Echo = HostLoom.Tests.WireEnvelopeValidationTests.Echo;
+using Echoed = HostLoom.Tests.WireEnvelopeValidationTests.Echoed;
 
 namespace HostLoom.Tests;
 
 public sealed class KillSwitchTests
 {
+    [Fact]
+    public async Task A_request_waiting_before_the_switch_is_deferred_if_another_request_trips_it()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider();
+        var pause = TimeSpan.FromMinutes(1);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        using var host = await WireEnvelopeValidationTests.StartAsync(
+            () =>
+            {
+                if (++attempts == 1)
+                    throw new InvalidOperationException("Catalog unavailable.");
+            },
+            builder =>
+            {
+                builder.Services.AddSingleton<TimeProvider>(clock);
+                builder
+                    .Services.AddHostLoom()
+                    .ConfigureReceivePipeline(pipe =>
+                        pipe.UseExecute(async context =>
+                            {
+                                if (context.Message is Echo { Value: "waiting" })
+                                {
+                                    entered.TrySetResult();
+                                    await release.Task.WaitAsync(token);
+                                }
+                            })
+                            .UseKillSwitch(new KillSwitchPolicy(1, 1, pause, pause))
+                    );
+            }
+        );
+        var client = host.Services.GetRequiredService<IRequestClient<Echo, Echoed>>();
+        var waiting = client
+            .GetResponseAsync("echo", new Echo("waiting"), cancellationToken: token)
+            .AsTask();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            await Assert.ThrowsAsync<RemoteRequestException>(async () =>
+                await client.GetResponseAsync("echo", new Echo("trip"), cancellationToken: token)
+            );
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var refusal = await Assert.ThrowsAsync<ReceiveSuspendedException>(() => waiting);
+        Assert.Equal(clock.GetUtcNow() + pause, refusal.ResumeAt);
+        Assert.Equal(1, attempts);
+        clock.Advance(pause);
+        var reply = await client.GetResponseAsync(
+            "echo",
+            new Echo("waiting"),
+            cancellationToken: token
+        );
+        Assert.Equal("waiting", reply.Value);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task Refusing_an_in_process_retry_does_not_replay_a_started_request()
+    {
+        var attempts = 0;
+        var pause = TimeSpan.FromMinutes(1);
+        using var host = await WireEnvelopeValidationTests.StartAsync(
+            () =>
+            {
+                attempts++;
+                throw new InvalidOperationException("Catalog unavailable.");
+            },
+            builder =>
+                builder
+                    .Services.AddHostLoom()
+                    .ConfigureReceivePipeline(pipe =>
+                        pipe.UseRetry(RetryPolicy.Immediate(1))
+                            .UseKillSwitch(new KillSwitchPolicy(1, 1, pause, pause))
+                    )
+        );
+        var client = host.Services.GetRequiredService<IRequestClient<Echo, Echoed>>();
+        var failure = await Assert.ThrowsAsync<RemoteRequestException>(async () =>
+            await client.GetResponseAsync(
+                "echo",
+                new Echo("retry"),
+                cancellationToken: TestContext.Current.CancellationToken
+            )
+        );
+        Assert.Equal("HandlerFault", failure.ErrorType);
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public async Task A_suspension_from_inside_a_request_handler_is_still_a_handler_fault()
+    {
+        using var host = await WireEnvelopeValidationTests.StartAsync(() =>
+            throw new ReceiveSuspendedException("echo", null, DateTimeOffset.MaxValue)
+        );
+        var client = host.Services.GetRequiredService<IRequestClient<Echo, Echoed>>();
+        var failure = await Assert.ThrowsAsync<RemoteRequestException>(async () =>
+            await client.GetResponseAsync(
+                "echo",
+                new Echo("nested"),
+                cancellationToken: TestContext.Current.CancellationToken
+            )
+        );
+        Assert.Equal("HandlerFault", failure.ErrorType);
+    }
+
     [Fact]
     public async Task The_ratio_pauses_the_next_delivery_until_the_restart_timeout()
     {

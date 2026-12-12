@@ -68,6 +68,12 @@ public sealed class RequestReceiveContext : ReceiveContext
 
     internal object? Response { get; private set; }
 
+    // Only the kill switch can mark a refusal for this delivery. A nested send can
+    // throw the same exception after the handler has already performed work.
+    internal ReceiveSuspendedException? AdmissionRefusal { get; set; }
+
+    internal bool ExecutionStarted { get; private set; }
+
     /// <summary>
     /// Whether the handler ran to completion. A receive filter that ends the pipeline early
     /// leaves it unset, and there is then no response to send.
@@ -79,6 +85,7 @@ public sealed class RequestReceiveContext : ReceiveContext
         CancellationToken cancellationToken
     )
     {
+        ExecutionStarted = true;
         var executor = (IRequestExecutor)provider.GetRequiredService(_executorType);
         Response = await executor.ExecuteAsync(Message, cancellationToken).ConfigureAwait(false);
         Handled = true;

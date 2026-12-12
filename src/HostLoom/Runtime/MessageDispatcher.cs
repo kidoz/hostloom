@@ -192,6 +192,7 @@ internal sealed partial class MessageDispatcher
         MessageFlow.Tag(activity);
 
         var start = Stopwatch.GetTimestamp();
+        RequestReceiveContext? receiveContext = null;
         HostLoomDiagnostics.ActiveRequests.Add(1, tags);
         try
         {
@@ -201,7 +202,7 @@ internal sealed partial class MessageDispatcher
                     $"Request body for '{request.MessageType}' was null."
                 );
 
-            var receiveContext = new RequestReceiveContext(
+            receiveContext = new RequestReceiveContext(
                 endpoint,
                 request.MessageId,
                 request.MessageType,
@@ -249,6 +250,15 @@ internal sealed partial class MessageDispatcher
                     "The response exceeds HostLoomOptions.MaxFrameBytes."
                 );
             return encoded;
+        }
+        catch (ReceiveSuspendedException refusal)
+            when (receiveContext is { ExecutionStarted: false }
+                && ReferenceEquals(receiveContext.AdmissionRefusal, refusal)
+            )
+        {
+            // A preceding filter waited while another request tripped the switch.
+            // The transport still owns this delivery and must retain it for retry.
+            throw;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
