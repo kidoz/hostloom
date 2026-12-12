@@ -338,7 +338,7 @@ public sealed partial class TieredCache : ICache, IAsyncDisposable
             var added = _tier.SetIfAbsent(
                 key,
                 value,
-                options.Expiration,
+                options.LocalExpiration ?? options.Expiration,
                 options.Tags,
                 options.Size
             );

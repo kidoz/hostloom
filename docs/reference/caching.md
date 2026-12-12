@@ -45,7 +45,7 @@ its own time to live.
 | Property | Meaning |
 | --- | --- |
 | `Expiration` | Absolute time to live in both tiers; non-positive means "do not store". |
-| `LocalExpiration` | Shorter time to live for the in-process tier; must not exceed `Expiration`. |
+| `LocalExpiration` | Shorter time to live for the in-process tier. Must not exceed `Expiration`. For `SetIfAbsentAsync` without a distributed store, this determines when the key becomes available again. A distributed reservation lasts for the full `Expiration`. |
 | `Tags` | Tag names for `RemoveByTagAsync`; carried in the distributed payload so another instance indexes them too. A distributed tag index only gains members, so an entry rewritten under different tags stays in its earlier indexes and `RemoveByTagAsync` may evict more than currently carries the tag — a refill, never a wrong value. |
 | `Size` | Approximate bytes for the in-process byte bound when the value did not arrive serialized. |
 | `OnUnavailable` | `ReturnFalse` (default) or `Throw` for set-if-absent under a store failure. |

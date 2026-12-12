@@ -1255,6 +1255,31 @@ public sealed class TieredCacheTests
     }
 
     [Fact]
+    public async Task Conditional_write_honors_local_expiration_with_or_without_a_distributed_tier()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var options = new CacheEntryOptions(TimeSpan.FromMinutes(1))
+        {
+            LocalExpiration = TimeSpan.FromSeconds(5),
+        };
+        await using var local = new TieredCache(Options(), timeProvider: _clock);
+        await using var tiered = new TieredCache(
+            Options(),
+            new InMemoryDistributedCacheStore(_clock),
+            _serializer,
+            timeProvider: _clock
+        );
+        Assert.True(await local.SetIfAbsentAsync("catalog", 1, options, token));
+        Assert.True(await tiered.SetIfAbsentAsync("catalog", 1, options, token));
+        Assert.False(await local.SetIfAbsentAsync("catalog", 2, options, token));
+        _clock.Advance(TimeSpan.FromSeconds(6));
+        Assert.False((await local.TryGetAsync<int>("catalog", token)).Found);
+        Assert.True(await local.SetIfAbsentAsync("catalog", 2, options, token));
+        Assert.Equal(CacheTier.L2, (await tiered.TryGetAsync<int>("catalog", token)).Tier);
+        Assert.False(await tiered.SetIfAbsentAsync("catalog", 2, options, token));
+    }
+
+    [Fact]
     public async Task LocalExpiration_LongerThanExpiration_IsRejected()
     {
         await using var cache = new TieredCache(Options(), timeProvider: _clock);
