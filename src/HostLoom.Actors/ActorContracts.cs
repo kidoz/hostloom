@@ -37,12 +37,28 @@ public sealed class ActorFaultException(Exception cause)
 /// <summary>The actor terminated before this admitted message started execution.</summary>
 public sealed class ActorTerminatedException() : Exception("The queued message did not start.");
 
+internal enum ChildSpawnRefusal
+{
+    SystemClosed,
+    ParentClosed,
+    DuplicateName,
+    Capacity,
+}
+
+internal sealed class ChildSpawnException(ChildSpawnRefusal reason)
+    : InvalidOperationException($"Child creation refused ({reason}).")
+{
+    internal ChildSpawnRefusal Reason { get; } = reason;
+}
+
 /// <summary>The owner can stop this incarnation or observe its failure after cleanup.</summary>
 public sealed class ActorHandle<TMessage, TReply>
 {
     private readonly ActorCell<TMessage, TReply> _cell;
 
     internal ActorHandle(ActorCell<TMessage, TReply> cell) => _cell = cell;
+
+    internal ActorCell<TMessage, TReply> Cell => _cell;
 
     public IActorRef<TMessage, TReply> Ref => _cell;
 

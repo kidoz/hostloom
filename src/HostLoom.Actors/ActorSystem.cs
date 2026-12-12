@@ -127,7 +127,8 @@ public sealed class ActorSystem : IAsyncDisposable
             var pairGate = new Lock();
             parent = Reserve<TParent, TParentReply>(pairGate);
             child = Reserve<TChild, TChildReply>(pairGate, parent.StopForChildEscalation);
-            parent.Own(child);
+            // The escalation trial owns an unnamed child until the parent exits.
+            parent.Children.Add(string.Empty, child);
         }
 
         IActor<TParent, TParentReply> handler;
@@ -178,11 +179,93 @@ public sealed class ActorSystem : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(create);
         var restart = options is null ? null : new ActorRestart<TMessage, TReply>(options, create);
         var cell = Reserve<TMessage, TReply>();
-        IActor<TMessage, TReply> actor;
+        var actor = await ConstructReservedAsync(cell, create).ConfigureAwait(false);
+        return StartReserved(cell, actor, restart);
+    }
+
+    internal async ValueTask<ActorHandle<TMessage, TReply>> SpawnChildAsync<
+        TParent,
+        TParentReply,
+        TMessage,
+        TReply
+    >(
+        ActorHandle<TParent, TParentReply> owner,
+        string name,
+        Func<ValueTask<IActor<TMessage, TReply>>> create,
+        ActorRestartOptions? options = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(create);
+        ArgumentNullException.ThrowIfNull(name);
+        if (
+            name.Length is < 1 or > 64
+            || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')
+        )
+            throw new ArgumentException(
+                "Expected a single child name of 1–64 ASCII letters, digits, hyphens or underscores.",
+                nameof(name)
+            );
+        var restart = options is null ? null : new ActorRestart<TMessage, TReply>(options, create);
+        var parent = owner.Cell;
+        ActorCell<TMessage, TReply> cell;
+        lock (_gate)
+        {
+            if (_closed)
+                throw new ChildSpawnException(ChildSpawnRefusal.SystemClosed);
+            if (!_actors.Contains(parent))
+                throw new ChildSpawnException(ChildSpawnRefusal.ParentClosed);
+            lock (parent.Gate)
+            {
+                if (!parent.IsAdmissionOpen)
+                    throw new ChildSpawnException(ChildSpawnRefusal.ParentClosed);
+                if (parent.Children.ContainsKey(name))
+                    throw new ChildSpawnException(ChildSpawnRefusal.DuplicateName);
+                if (_actors.Count >= _maxActors)
+                    throw new ChildSpawnException(ChildSpawnRefusal.Capacity);
+                cell = Reserve<TMessage, TReply>(releaseChild: ReleaseChild);
+                parent.Children.Add(name, cell);
+            }
+        }
+
+        var actor = await ConstructReservedAsync(cell, create).ConfigureAwait(false);
+        lock (_gate)
+            lock (parent.Gate)
+            {
+                // Even when closure won, the reserved reader owns the new instance
+                // and must dispose it before the parent can finish.
+                cell.Start(actor, restart);
+                if (_closed)
+                    throw new ChildSpawnException(ChildSpawnRefusal.SystemClosed);
+                if (!parent.IsAdmissionOpen)
+                    throw new ChildSpawnException(ChildSpawnRefusal.ParentClosed);
+                return new(cell);
+            }
+
+        void ReleaseChild(ActorCell<TMessage, TReply> child, Exception? failure)
+        {
+            lock (_gate)
+                lock (parent.Gate)
+                {
+                    if (
+                        parent.IsAdmissionOpen
+                        && parent.Children.TryGetValue(name, out var current)
+                        && ReferenceEquals(current, child)
+                    )
+                        parent.Children.Remove(name);
+                    Release(child, failure);
+                }
+        }
+    }
+
+    private static async ValueTask<IActor<TMessage, TReply>> ConstructReservedAsync<
+        TMessage,
+        TReply
+    >(ActorCell<TMessage, TReply> cell, Func<ValueTask<IActor<TMessage, TReply>>> create)
+    {
         try
         {
-            actor =
-                await create().ConfigureAwait(false)
+            return await create().ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The actor factory returned null.");
         }
         catch
@@ -190,12 +273,12 @@ public sealed class ActorSystem : IAsyncDisposable
             cell.Finish(null);
             throw;
         }
-        return StartReserved(cell, actor, restart);
     }
 
     private ActorCell<TMessage, TReply> Reserve<TMessage, TReply>(
         Lock? gate = null,
-        Action<ActorFaultException>? onRestartLimit = null
+        Action<ActorFaultException>? onRestartLimit = null,
+        Action<ActorCell<TMessage, TReply>, Exception?>? releaseChild = null
     )
     {
         ActorCell<TMessage, TReply> cell;
@@ -204,7 +287,15 @@ public sealed class ActorSystem : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_closed, this);
             if (_actors.Count >= _maxActors)
                 throw new InvalidOperationException("The actor population limit has been reached.");
-            cell = new(_mailboxCapacity, _clock, _diagnostics, Release, gate, onRestartLimit);
+            cell = new(
+                _mailboxCapacity,
+                _clock,
+                _diagnostics,
+                releaseChild ?? Release,
+                gate,
+                onRestartLimit,
+                releaseChild is not null || onRestartLimit is not null
+            );
             _actors.Add(cell);
             _diagnostics.Reserve();
             return cell;
@@ -227,12 +318,13 @@ public sealed class ActorSystem : IAsyncDisposable
         }
     }
 
-    private void Release(IActorCell cell)
+    private void Release<TMessage, TReply>(ActorCell<TMessage, TReply> cell, Exception? failure)
     {
         lock (_gate)
         {
             _actors.Remove(cell);
             _diagnostics.Release();
+            cell.PublishCompletion(failure);
         }
     }
 

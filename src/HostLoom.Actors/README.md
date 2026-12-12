@@ -44,6 +44,10 @@ After cleanup, the trial can delay replacement by a fixed interval or use capped
 
 An internal parent–child trial reserves two positions in one local system. When the child exhausts its restart budget, the parent and child close admission together. The parent records the original handler fault even if its mailbox is full. Its active turn can finish, queued asks settle as never started, and parent disposal waits for child cleanup. Stopping the parent first closes both mailboxes for graceful drain. A later child failure reaches the parent through completion. [Parent escalation tests](../../tests/HostLoom.Actors.Tests/ActorEscalationTests.cs)
 
+The internal named-child trial lets a live parent own several children. Names are case-sensitive and unique per parent across message types. A name contains 1–64 ASCII letters, digits, hyphens or underscores. The system checks system closure, parent closure, duplicate name and population capacity in that order. A failed factory frees both reservations. Handler replacement keeps the name and mailbox. After terminal completion the parent can reuse the name, and the old reference stays closed. [Named-child tests](../../tests/HostLoom.Actors.Tests/ActorChildTests.cs)
+
+A named child's terminal fault is available on its handle. An open parent can continue serving other children. Once the parent closes, it joins every child still attached, including pending factories, and reports their cleanup failures before completing. Group restart policies and public lookup by name remain open.
+
 ## Generic host
 
 Register `AddLocalActorSystem` before services that start sending during host startup. Call `AddLocalActor<TMessage,TReply,TActor>()` for each distinct protocol. Consumers can inject `IActorRef<TMessage,TReply>` during construction and send after startup. After startup the owner can resolve its `ActorHandle<TMessage,TReply>` to observe terminal faults or initiate a drain. Each registration owns a DI scope until its actor terminates. Applications that need several actors with identical protocols can spawn them directly and keep the resulting references.

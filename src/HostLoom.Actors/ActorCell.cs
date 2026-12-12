@@ -13,7 +13,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private readonly Channel<Envelope> _mailbox;
     private readonly Lock _gate;
     private Action<ActorFaultException>? _onRestartLimit;
-    private IActorCell? _child;
+    private Dictionary<string, IActorCell>? _children;
     private ActorFaultException? _childEscalation;
     private readonly TimeProvider _clock;
     private readonly ActorDiagnostics _diagnostics;
@@ -21,7 +21,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private readonly TaskCompletionSource _completion = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
-    private Action<IActorCell>? _release;
+    private Action<ActorCell<TMessage, TReply>, Exception?>? _release;
     private Task? _abortCallbacks;
     private TaskCompletionSource? _admissionClosed;
     private bool _closed;
@@ -31,9 +31,10 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         int capacity,
         TimeProvider clock,
         ActorDiagnostics diagnostics,
-        Action<IActorCell> release,
+        Action<ActorCell<TMessage, TReply>, Exception?> release,
         Lock? gate,
-        Action<ActorFaultException>? onRestartLimit
+        Action<ActorFaultException>? onRestartLimit,
+        bool owned
     )
     {
         _mailbox = Channel.CreateBounded<Envelope>(
@@ -45,7 +46,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         );
         _gate = gate ?? new();
         _onRestartLimit = onRestartLimit;
-        IsOwnedChild = onRestartLimit is not null;
+        IsOwnedChild = owned;
         _clock = clock;
         _diagnostics = diagnostics;
         _release = release;
@@ -55,8 +56,10 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     public bool IsOwnedChild { get; }
 
-    // Only during reservation, before either cell is started or visible to shutdown.
-    internal void Own(IActorCell child) => _child = child;
+    // The system acquires its population lock before this lock. Closing freezes
+    // membership so the runner can join every remaining child outside the lock.
+    internal Lock Gate => _gate;
+    internal Dictionary<string, IActorCell> Children => _children ??= new(StringComparer.Ordinal);
 
     internal ActorFaultException? ChildEscalation
     {
@@ -173,8 +176,12 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     {
         lock (_gate)
         {
-            _child?.Close();
+            if (_closed)
+                return;
             _closed = true;
+            if (_children is not null)
+                foreach (var child in _children.Values)
+                    child.Close();
             _admissionClosed?.TrySetResult();
             _mailbox.Writer.TryComplete();
         }
@@ -361,15 +368,18 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         {
             failure = Combine(failure, error);
         }
-        if (_child is { } child)
+        if (_children is not null)
         {
-            try
+            foreach (var child in _children.Values)
             {
-                await child.Completion.ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                failure = Combine(failure, error);
+                try
+                {
+                    await child.Completion.ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    failure = Combine(failure, error);
+                }
             }
         }
         try
@@ -401,13 +411,18 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         lock (_gate)
         {
             _finishing = true;
-            _child = null;
+            _children = null;
             _onRestartLimit = null;
             _stopping.Dispose();
         }
         var release = _release!;
         _release = null;
-        release(this);
+        release(this, failure);
+    }
+
+    // Called under the population lock. Continuations always run asynchronously.
+    internal void PublishCompletion(Exception? failure)
+    {
         if (failure is null)
             _completion.SetResult();
         else
