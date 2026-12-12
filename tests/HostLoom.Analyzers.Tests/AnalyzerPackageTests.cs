@@ -85,6 +85,8 @@ public sealed class AnalyzerPackageTests
                 .ConfigureAwait(true);
             AssertCommandSucceeded(build);
             Assert.Contains("warning HLM0001", build.Output, StringComparison.Ordinal);
+            Assert.Contains("warning HLM0002", build.Output, StringComparison.Ordinal);
+            Assert.Contains("'Completion'", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0004", build.Output, StringComparison.Ordinal);
             Assert.Contains("never assigns ImageUrl;", build.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("never assigns Name;", build.Output, StringComparison.Ordinal);
@@ -149,6 +151,7 @@ public sealed class AnalyzerPackageTests
                 new XElement(
                     "PropertyGroup",
                     new XElement("TargetFramework", "net10.0"),
+                    new XElement("OutputType", "Exe"),
                     new XElement("Nullable", "enable"),
                     new XElement("ImplicitUsings", "enable")
                 ),
@@ -157,6 +160,15 @@ public sealed class AnalyzerPackageTests
                     new XElement(
                         "FrameworkReference",
                         new XAttribute("Include", "Microsoft.AspNetCore.App")
+                    ),
+                    // The experimental kernel is non-packable. Only the test consumer references it.
+                    new XElement(
+                        "Reference",
+                        new XAttribute("Include", "HostLoom.Actors"),
+                        new XElement(
+                            "HintPath",
+                            Path.Combine(AppContext.BaseDirectory, "HostLoom.Actors.dll")
+                        )
                     ),
                     new XElement(
                         "PackageReference",
@@ -268,10 +280,24 @@ public sealed class AnalyzerPackageTests
     }
 
     private const string ConsumerSource = """
+        #pragma warning disable HLMEXP001
         using System.Threading;
         using System.Threading.Tasks;
         using HostLoom;
+        using HostLoom.Actors;
         using HostLoom.Mapping;
+
+        await using var system = new ActorSystem(1, 1, TimeSpan.FromSeconds(1));
+        var owner = system.Spawn<int, int>(() => new Echo());
+        var completion = owner.Completion;
+        await owner.StopAsync();
+        completion.Wait();
+
+        internal sealed class Echo : IActor<int, int>
+        {
+            public ValueTask<int> ReceiveAsync(int message, CancellationToken stopping) =>
+                ValueTask.FromResult(message);
+        }
 
         internal sealed record Response(string Text);
         internal sealed record Request : IRequest<Response>;

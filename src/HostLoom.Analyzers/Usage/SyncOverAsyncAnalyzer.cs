@@ -8,8 +8,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace HostLoom.Analyzers.Usage;
 
 /// <summary>
-/// Reports synchronous blocking over HostLoom Task and ValueTask operations, including the cache
-/// and lock contracts.
+/// Reports synchronous blocking over HostLoom Task and ValueTask operations,
+/// including actor completion and the cache and lock contracts.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
@@ -41,10 +41,10 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
                 memberAccess.Name.Identifier.ValueText,
                 "Result",
                 StringComparison.Ordinal
-            ) && TryGetHostLoomAsyncCallName(context, memberAccess.Expression) is { } methodName
+            ) && TryGetHostLoomOperationName(context, memberAccess.Expression) is { } operationName
         )
         {
-            Report(context, memberAccess, methodName, ".Result");
+            Report(context, memberAccess, operationName, ".Result");
         }
     }
 
@@ -59,7 +59,7 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
         string memberName = memberAccess.Name.Identifier.ValueText;
         if (
             string.Equals(memberName, "Wait", StringComparison.Ordinal)
-            && TryGetHostLoomAsyncCallName(context, memberAccess.Expression) is { } waitTarget
+            && TryGetHostLoomOperationName(context, memberAccess.Expression) is { } waitTarget
         )
         {
             Report(context, invocation, waitTarget, ".Wait()");
@@ -68,14 +68,14 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
 
         if (
             string.Equals(memberName, "GetResult", StringComparison.Ordinal)
-            && TryGetHostLoomAsyncCallName(context, memberAccess.Expression) is { } awaiterTarget
+            && TryGetHostLoomOperationName(context, memberAccess.Expression) is { } awaiterTarget
         )
         {
             Report(context, invocation, awaiterTarget, ".GetAwaiter().GetResult()");
         }
     }
 
-    private static string? TryGetHostLoomAsyncCallName(
+    private static string? TryGetHostLoomOperationName(
         SyntaxNodeAnalysisContext context,
         ExpressionSyntax expression,
         int depth = 0
@@ -85,7 +85,7 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
             return null;
         if (expression is ParenthesizedExpressionSyntax parenthesized)
         {
-            return TryGetHostLoomAsyncCallName(context, parenthesized.Expression, depth + 1);
+            return TryGetHostLoomOperationName(context, parenthesized.Expression, depth + 1);
         }
 
         if (
@@ -102,14 +102,19 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
                 .FirstOrDefault(node =>
                     node
                         is BaseMethodDeclarationSyntax
+                            or AccessorDeclarationSyntax
                             or AnonymousFunctionExpressionSyntax
                             or LocalFunctionStatementSyntax
+                            or CompilationUnitSyntax
                 );
             // Reassigned and by-reference locals have no single provable origin.
+            // Top-level statements share a scope, excluding types and namespaces in the file.
             if (
                 scope is null
                 || scope
-                    .DescendantNodes()
+                    .DescendantNodes(node =>
+                        node is not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax
+                    )
                     .Any(node =>
                         node is AssignmentExpressionSyntax assignment
                             && assignment
@@ -130,31 +135,40 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
                     )
             )
                 return null;
-            return TryGetHostLoomAsyncCallName(context, initializer.Value, depth + 1);
+            return TryGetHostLoomOperationName(context, initializer.Value, depth + 1);
         }
 
-        if (expression is not InvocationExpressionSyntax invocation)
+        if (
+            expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Completion" }
+            && context.SemanticModel.GetSymbolInfo(expression, context.CancellationToken).Symbol
+                is IPropertySymbol property
+            && AnalyzerSymbolHelpers.IsActorCompletion(property)
+        )
+            return property.Name;
+
+        if (
+            expression is not InvocationExpressionSyntax invocation
+            || context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol
+                is not IMethodSymbol method
+        )
         {
             return null;
         }
 
-        if (
-            context.SemanticModel.GetSymbolInfo(invocation).Symbol is IMethodSymbol method
-            && AnalyzerSymbolHelpers.IsHostLoomAsyncOperation(method)
-        )
+        if (AnalyzerSymbolHelpers.IsHostLoomAsyncOperation(method))
         {
             return method.Name;
         }
 
         if (
             invocation.Expression is MemberAccessExpressionSyntax memberAccess
-            && memberAccess.Name.Identifier.ValueText
-                is "AsTask"
-                    or "ConfigureAwait"
-                    or "GetAwaiter"
+            && (
+                method.Name is "AsTask" or "ConfigureAwait" or "GetAwaiter"
+                || AnalyzerSymbolHelpers.IsTaskWaitAsync(method)
+            )
         )
         {
-            return TryGetHostLoomAsyncCallName(context, memberAccess.Expression, depth + 1);
+            return TryGetHostLoomOperationName(context, memberAccess.Expression, depth + 1);
         }
 
         return null;
@@ -163,14 +177,14 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
     private static void Report(
         SyntaxNodeAnalysisContext context,
         SyntaxNode node,
-        string methodName,
+        string operationName,
         string blockingMember
     ) =>
         context.ReportDiagnostic(
             Diagnostic.Create(
                 HostLoomDiagnosticDescriptors.SyncOverAsync,
                 node.GetLocation(),
-                methodName,
+                operationName,
                 blockingMember
             )
         );

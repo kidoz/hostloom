@@ -128,6 +128,20 @@ internal static class AnalyzerSymbolHelpers
         && method.Name.EndsWith("Async", StringComparison.Ordinal)
         && IsAwaitable(method.ReturnType);
 
+    // Completion is a task property on the experimental owner handle. Require
+    // the framework marker so a consumer's lookalike cannot opt in by name.
+    public static bool IsActorCompletion(IPropertySymbol property) =>
+        property.Name == "Completion"
+        && IsNamedType(property.ContainingType, "HostLoom.Actors", "ActorHandle`2")
+        && IsHostLoomSymbol(property);
+
+    public static bool IsTaskWaitAsync(IMethodSymbol method) =>
+        method.Name == "WaitAsync"
+        && (
+            IsNamedType(method.ContainingType, "System.Threading.Tasks", "Task")
+            || IsNamedType(method.ContainingType, "System.Threading.Tasks", "Task`1")
+        );
+
     /// <summary>Whether <paramref name="method"/> is <c>ICache.GetOrCreateAsync</c>, in any overload.</summary>
     public static bool IsGetOrCreate(IMethodSymbol? method) =>
         method is not null

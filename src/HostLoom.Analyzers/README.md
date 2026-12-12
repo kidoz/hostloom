@@ -37,6 +37,13 @@ Await HostLoom asynchronous operations instead of blocking through `.Result`, `.
 `.GetAwaiter().GetResult()`. The rule also recognizes `.AsTask()` over a HostLoom `ValueTask`, and
 covers the cache and lock contracts, whose members all return `ValueTask`.
 
+For the experimental local actor kernel, HLM0002 covers `AskAsync`, handle and system
+`StopAsync`, and `ActorHandle<TMessage, TReply>.Completion`. It follows a task through
+`Task.WaitAsync` and `ConfigureAwait`, including locals initialized at the point of declaration.
+It skips locals that are reassigned or passed by reference. A timeout limits the wait but
+still leaves the calling thread blocked if you use `.Wait()`. Use
+`await owner.Completion.WaitAsync(timeout)` to wait asynchronously for termination.
+
 ### HLM0003
 
 Register implementations of `IRequestHandler<,>`, `IStreamRequestHandler<,>`, `IEventHandler<>`,

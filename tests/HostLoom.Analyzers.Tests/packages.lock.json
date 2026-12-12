@@ -140,6 +140,9 @@
           "HostLoom.Pipelines": "[1.0.0, )"
         }
       },
+      "hostloom.actors": {
+        "type": "Project"
+      },
       "hostloom.analyzers": {
         "type": "Project"
       },

@@ -9,7 +9,7 @@ repository.
 | Rule | Reports |
 | --- | --- |
 | `HLM0001` | An available cancellation token omitted from a HostLoom async call |
-| `HLM0002` | Synchronous blocking (`.Result`, `.Wait()`, …) over a HostLoom async operation |
+| `HLM0002` | Synchronous blocking with `.Result`, `.Wait()` or `.GetAwaiter().GetResult()` on a HostLoom operation, including actor completion |
 | `HLM0003` | Singleton registration of handlers or behaviors that should follow HostLoom's per-delivery scope |
 | `HLM0004` | A destination member an explicit map never assigns |
 | `HLM0005` | A map body whose completeness cannot be verified |
@@ -24,7 +24,9 @@ repository.
   dropped tokens and sync-over-async are the two classic ways that surface
   as production stalls. Both rules cover the cache and lock contracts
   (`ICache`, `IDistributedLock`, `ILockHandle`) as well as the messaging
-  runtime.
+  runtime. For the experimental local actor kernel, `HLM0002` also covers
+  `AskAsync`, `StopAsync` and the handle's `Completion` task. It follows
+  these operations through `Task.WaitAsync` and simple local variables.
 - **`HLM0003`** — every delivery attempt gets its own
   dependency-injection scope. A handler registered as a singleton silently
   opts out of that isolation and shares state across retries.

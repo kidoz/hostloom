@@ -23,6 +23,11 @@ sealed class CatalogCounter : IActor<int, int>
 }
 ```
 
+The optional `HostLoom.Analyzers` package reports `HLM0002` when you block on
+`AskAsync`, `StopAsync` or `owner.Completion`. Use `await owner.StopAsync()` to
+request shutdown and wait for cleanup. Use `await owner.Completion` to observe
+termination without requesting shutdown.
+
 ## Sending and receiving
 
 | Operation or result | Meaning |
