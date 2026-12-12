@@ -22,6 +22,9 @@ public sealed class HostLoomWebSocketOptions
     /// <summary>Fail startup if any route has neither a route policy nor a gateway default.</summary>
     public bool RequireExplicitAuthorization { get; set; }
 
+    /// <summary>Maximum wait for a request or subscription policy. A timeout denies the operation.</summary>
+    public TimeSpan AuthorizationTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
     public int MaximumMessageSize { get; set; } = 64 * 1024;
 
     public int ReceiveBufferSize { get; set; } = 4 * 1024;
@@ -105,6 +108,11 @@ public sealed class HostLoomWebSocketOptions
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumQueuedBytesPerConnection);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumQueuedFramesPerConnection);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumConcurrentRequestsPerConnection);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(AuthorizationTimeout, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(
+            AuthorizationTimeout,
+            TimerLimits.MaximumDelay
+        );
         if (MaximumConcurrentSessions is { } maximumSessions)
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSessions);
         if (MaximumSessionsPerSubject is { } subjectLimit)

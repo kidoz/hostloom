@@ -178,8 +178,14 @@ The topic resource includes the exact client-selected `Key`.
 `authorizationPolicy` to require an authenticated principal and an ordinal match between a
 nonempty key and the first claim named by `SubjectClaimType` on the primary authenticated identity. A mismatch returns `forbidden` before
 the subscription is registered. Applications that also require a scope or role define a normal
-composite ASP.NET Core policy and inspect `WebSocketTopicResource.Key` in that policy. A policy
-handler that throws denies the caller with `forbidden` and logs `WebSocketAuthorizationFailed`.
+composite ASP.NET Core policy and inspect `WebSocketTopicResource.Key` in that policy.
+
+The gateway waits up to `AuthorizationTimeout` for each request or subscription policy.
+If the policy throws or the wait expires, the gateway returns `forbidden` and logs
+`WebSocketAuthorizationFailed`. The downstream request timeout starts separately.
+Session shutdown cancels the wait. A late approval cannot start a request or subscription.
+ASP.NET Core's `IAuthorizationService` has no cancellation token, so a pending policy keeps
+its service scope until it finishes. Set timeouts on calls made by your policy handlers.
 
 A supplied Origin is validated before the upgrade. `SameOrigin` is the default;
 `AllowList` accepts configured exact origins and `Disabled` opts out. Native clients
@@ -206,6 +212,7 @@ headers must be configured earlier in the middleware pipeline.
 | `MaximumCreditPerSubscription` | 1024 |
 | `MaximumControlFramesPerSecond` | 50 |
 | `MaximumRequestsPerSecond` | 100 |
+| `AuthorizationTimeout` | 10 s |
 | `SnapshotInitializationTimeout` | 30 s |
 | `MaximumSessionLifetime` | 12 h |
 | `CloseTimeout` | 5 s |

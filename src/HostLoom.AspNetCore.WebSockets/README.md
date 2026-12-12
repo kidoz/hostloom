@@ -303,8 +303,11 @@ addresses, and arbitrary handler names are never resolved.
 Every policy name passed to `AddRequest` or `AddTopic` is resolved through the application's
 `IAuthorizationPolicyProvider` when the host starts. An unregistered name fails startup with a
 message naming the policy and the routes that use it, instead of surfacing on the first client
-that reaches the route. If a policy handler throws at runtime, the caller receives `forbidden`
-and the gateway logs `WebSocketAuthorizationFailed`; the exception never reaches the client.
+that reaches the route. If a policy throws or exceeds `AuthorizationTimeout` (10 seconds by
+default), the caller receives `forbidden` and the gateway logs `WebSocketAuthorizationFailed`.
+Session shutdown stops waiting for authorization. A late approval cannot start a request or
+subscription. Set timeouts on the policy's own dependencies because a pending handler keeps
+its service scope until it finishes.
 
 ## Protocol negotiation
 
@@ -447,7 +450,7 @@ For a broker-free topology where every replica produces events for its own conne
 Important limits are `MaximumMessageSize`, `MaximumQueuedBytesPerConnection`,
 `MaximumQueuedFramesPerConnection`, `MaximumConcurrentRequestsPerConnection`,
 `MaximumConcurrentSessions`, `MaximumSubscriptionsPerConnection`, `MaximumCreditPerSubscription`,
-`MaximumControlFramesPerSecond`, `MaximumRequestsPerSecond`, `SnapshotInitializationTimeout`,
+`MaximumControlFramesPerSecond`, `MaximumRequestsPerSecond`, `AuthorizationTimeout`, `SnapshotInitializationTimeout`,
 `MaximumSessionLifetime`, `CloseTimeout`, and `MaximumRequestTimeout`. `MaximumConcurrentSessions`
 defaults to 10,000 per gateway. `MaximumSessionsPerSubject` defaults to 16 for an authenticated
 subject identified by `SubjectClaimType`. A session above either cap closes with 1008

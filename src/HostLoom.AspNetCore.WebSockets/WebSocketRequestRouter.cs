@@ -10,7 +10,8 @@ namespace HostLoom.AspNetCore.WebSockets;
 internal sealed class WebSocketRequestRouter(
     GatewayConfiguration configuration,
     IServiceScopeFactory scopeFactory,
-    ILogger<WebSocketRequestRouter> logger
+    ILogger<WebSocketRequestRouter> logger,
+    TimeProvider timeProvider
 )
 {
     public async ValueTask<HubFrame> RouteAsync(
@@ -35,29 +36,29 @@ internal sealed class WebSocketRequestRouter(
         using var activity = WebSocketDiagnostics.StartRequestActivity(route.Name, protocol);
         try
         {
-            var scope = scopeFactory.CreateAsyncScope();
-            try
-            {
-                if (
-                    !await IsAuthorizedAsync(
-                            scope.ServiceProvider,
-                            user,
-                            new WebSocketOperationResource(route.Name, route.Destination),
-                            route.AuthorizationPolicy
-                        )
-                        .ConfigureAwait(false)
+            var authorized = await OpenAuthorizedScopeAsync(
+                    user,
+                    new WebSocketOperationResource(route.Name, route.Destination),
+                    route.AuthorizationPolicy,
+                    cancellationToken
                 )
-                {
-                    return CompleteActivity(
-                        activity,
-                        Fault(
+                .ConfigureAwait(false);
+            if (authorized is not { } scope)
+            {
+                return CompleteActivity(
+                    activity,
+                    cancellationToken.IsCancellationRequested
+                        ? Fault(frame.StreamId, HubFaultCodes.Canceled, "The request was canceled.")
+                        : Fault(
                             frame.StreamId,
                             HubFaultCodes.Forbidden,
                             "The caller is not authorized for this operation."
                         )
-                    );
-                }
+                );
+            }
 
+            try
+            {
                 if (frame.Payload is not { } payload)
                 {
                     return CompleteActivity(
@@ -178,24 +179,21 @@ internal sealed class WebSocketRequestRouter(
     public async ValueTask<bool> AuthorizeTopicAsync(
         TopicRoute topic,
         string? key,
-        ClaimsPrincipal user
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken
     )
     {
-        var scope = scopeFactory.CreateAsyncScope();
-        try
-        {
-            return await IsAuthorizedAsync(
-                    scope.ServiceProvider,
-                    user,
-                    new WebSocketTopicResource(topic.Name, key),
-                    topic.AuthorizationPolicy
-                )
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            await scope.DisposeAsync().ConfigureAwait(false);
-        }
+        var authorized = await OpenAuthorizedScopeAsync(
+                user,
+                new WebSocketTopicResource(topic.Name, key),
+                topic.AuthorizationPolicy,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (authorized is not { } scope)
+            return false;
+        await scope.DisposeAsync().ConfigureAwait(false);
+        return true;
     }
 
     public async IAsyncEnumerable<SerializedWebSocketSnapshot> GetTopicSnapshotAsync(
@@ -230,33 +228,69 @@ internal sealed class WebSocketRequestRouter(
         }
     }
 
-    private async ValueTask<bool> IsAuthorizedAsync(
-        IServiceProvider services,
+    // A successful request keeps the policy's scope through invocation. A late policy
+    // owns its scope until completion, but can no longer admit a request or subscription.
+    private async ValueTask<AsyncServiceScope?> OpenAuthorizedScopeAsync(
         ClaimsPrincipal user,
         object resource,
-        string? policy
+        string? policy,
+        CancellationToken cancellationToken
     )
     {
-        if (policy is null)
-        {
-            return true;
-        }
+        if (cancellationToken.IsCancellationRequested)
+            return null;
 
-        var authorization = services.GetRequiredService<IAuthorizationService>();
+        var scope = scopeFactory.CreateAsyncScope();
+        if (policy is null)
+            return scope;
+
+        Task<AuthorizationResult>? pending = null;
         try
         {
-            var result = await authorization
-                .AuthorizeAsync(user, resource, policy)
+            var authorization = scope.ServiceProvider.GetRequiredService<IAuthorizationService>();
+            pending = authorization.AuthorizeAsync(user, resource, policy);
+            var result = await pending
+                .WaitAsync(
+                    configuration.Options.AuthorizationTimeout,
+                    timeProvider,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
-            return result.Succeeded;
+            if (result.Succeeded && !cancellationToken.IsCancellationRequested)
+                return scope;
         }
         catch (Exception exception)
         {
-            // Startup already proved the policy name resolves, so this is a handler or provider
-            // failure. The only safe answer is a denial; the detail belongs in the log, not in a
-            // fault message, and it must not escape as an unanswered request or subscribe.
+            if (pending is not null && exception is TimeoutException or OperationCanceledException)
+            {
+                // IAuthorizationService has no cancellation token. Observe a late fault
+                // without letting the policy hold a session open during shutdown.
+                _ = ReleaseAfterAuthorizationAsync(pending, scope, policy);
+                if (!cancellationToken.IsCancellationRequested)
+                    WebSocketLog.AuthorizationFailed(logger, policy, exception);
+                return null;
+            }
             WebSocketLog.AuthorizationFailed(logger, policy, exception);
-            return false;
+        }
+
+        await scope.DisposeAsync().ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task ReleaseAfterAuthorizationAsync(
+        Task pending,
+        AsyncServiceScope scope,
+        string policy
+    )
+    {
+        await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        try
+        {
+            await scope.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            WebSocketLog.AuthorizationFailed(logger, policy, exception);
         }
     }
 

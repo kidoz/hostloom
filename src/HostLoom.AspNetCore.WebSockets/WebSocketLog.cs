@@ -104,7 +104,7 @@ internal static class WebSocketLog
         LoggerMessage.Define<string>(
             LogLevel.Error,
             WebSocketEvents.AuthorizationFailed,
-            "WebSocket authorization policy {Policy} threw during evaluation; the caller was denied."
+            "WebSocket authorization policy {Policy} failed or timed out. The caller was denied."
         );
 
     private static readonly Action<ILogger, Guid, Exception?> SessionExpiryFailedMessage =

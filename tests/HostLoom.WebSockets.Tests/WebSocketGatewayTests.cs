@@ -944,9 +944,14 @@ public sealed partial class WebSocketGatewayTests
         var configuration = provider.GetRequiredService<GatewayConfiguration>();
         Assert.True(configuration.TryGetTopic("orders.changed", out var topic));
         var router = provider.GetRequiredService<WebSocketRequestRouter>();
+        var token = TestContext.Current.CancellationToken;
 
-        Assert.True(await router.AuthorizeTopicAsync(topic, "customer-1", new ClaimsPrincipal()));
-        Assert.False(await router.AuthorizeTopicAsync(topic, "customer-2", new ClaimsPrincipal()));
+        Assert.True(
+            await router.AuthorizeTopicAsync(topic, "customer-1", new ClaimsPrincipal(), token)
+        );
+        Assert.False(
+            await router.AuthorizeTopicAsync(topic, "customer-2", new ClaimsPrincipal(), token)
+        );
     }
 
     [Fact]
@@ -1045,16 +1050,18 @@ public sealed partial class WebSocketGatewayTests
         var configuration = provider.GetRequiredService<GatewayConfiguration>();
         Assert.True(configuration.TryGetTopic("orders.changed", out var topic));
         var router = provider.GetRequiredService<WebSocketRequestRouter>();
+        var token = TestContext.Current.CancellationToken;
         var user = new ClaimsPrincipal(
             new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "subject-1")], "test")
         );
 
-        Assert.False(await router.AuthorizeTopicAsync(topic, null, user));
+        Assert.False(await router.AuthorizeTopicAsync(topic, null, user, token));
         Assert.False(
             await router.AuthorizeTopicAsync(
                 topic,
                 "subject-1",
-                new ClaimsPrincipal(new ClaimsIdentity())
+                new ClaimsPrincipal(new ClaimsIdentity()),
+                token
             )
         );
         Assert.False(
@@ -1063,7 +1070,8 @@ public sealed partial class WebSocketGatewayTests
                 "subject-1",
                 new ClaimsPrincipal(
                     new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "subject-1")])
-                )
+                ),
+                token
             )
         );
         Assert.False(
@@ -1078,7 +1086,8 @@ public sealed partial class WebSocketGatewayTests
                         ],
                         "test"
                     )
-                )
+                ),
+                token
             )
         );
     }
@@ -1120,20 +1129,21 @@ public sealed partial class WebSocketGatewayTests
         var configuration = provider.GetRequiredService<GatewayConfiguration>();
         Assert.True(configuration.TryGetTopic("orders.changed", out var topic));
         var router = provider.GetRequiredService<WebSocketRequestRouter>();
-        Assert.False(await router.AuthorizeTopicAsync(topic, "customer-2", user));
+        var token = TestContext.Current.CancellationToken;
+        Assert.False(await router.AuthorizeTopicAsync(topic, "customer-2", user, token));
         Assert.Equal(
             primarySubject is not null,
-            await router.AuthorizeTopicAsync(topic, "customer-1", user)
+            await router.AuthorizeTopicAsync(topic, "customer-1", user, token)
         );
 
         using var socket = new ScriptedWebSocket();
         var session = provider
             .GetRequiredService<WebSocketSessionFactory>()
             .Create(socket, new JsonWebSocketHubProtocol(), user);
-        var run = session.RunAsync(TestContext.Current.CancellationToken);
+        var run = session.RunAsync(token);
         try
         {
-            _ = await socket.ReadSentAsync(TestContext.Current.CancellationToken);
+            _ = await socket.ReadSentAsync(token);
             var directory = provider.GetRequiredService<IWebSocketSessionDirectory>();
             Assert.Equal(primarySubject, Assert.Single(directory.GetSessions()).Subject);
             Assert.Empty(directory.GetSessionsBySubject("customer-2"));

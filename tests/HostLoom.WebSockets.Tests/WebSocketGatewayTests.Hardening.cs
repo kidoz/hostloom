@@ -790,6 +790,14 @@ public sealed partial class WebSocketGatewayTests
         _ = Assert.Throws<ArgumentOutOfRangeException>(() =>
             hostLoom.AddWebSocketGateway(options => options.MaximumRequestsPerSecond = 0)
         );
+        _ = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            hostLoom.AddWebSocketGateway(options => options.AuthorizationTimeout = TimeSpan.Zero)
+        );
+        _ = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            hostLoom.AddWebSocketGateway(options =>
+                options.AuthorizationTimeout = TimeSpan.FromDays(60)
+            )
+        );
         _ = Assert.Throws<InvalidOperationException>(() =>
             hostLoom.AddWebSocketGateway(options =>
                 options.SnapshotInitializationTimeout = TimeSpan.Zero

@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Security.Claims;
 using HostLoom.AspNetCore.WebSockets;
 using HostLoom.Transport.InMemory;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -10,6 +11,137 @@ namespace HostLoom.Tests;
 
 public sealed partial class WebSocketGatewayTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Disconnect_releases_the_session_while_authorization_is_pending(bool subscribe)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var check = new PendingAuthorization();
+        await using var provider = BuildPendingGateway(new TestClock(), check);
+        await using var connection = await LoopbackSession.StartAsync(
+            provider,
+            SessionUser("customer-1"),
+            token
+        );
+        try
+        {
+            var frame = subscribe
+                ? new HubFrame
+                {
+                    Kind = HubFrameKind.Subscribe,
+                    StreamId = Stream(1),
+                    Topic = "orders.changed",
+                    Credit = 1,
+                }
+                : new HubFrame
+                {
+                    Kind = HubFrameKind.Request,
+                    StreamId = Stream(1),
+                    Operation = "greet",
+                    Payload = "{}"u8.ToArray(),
+                };
+            await SendRealFrameAsync(connection, frame, token);
+            await check.Started.Task.WaitAsync(RealSocketBound, token);
+            var disconnect = provider
+                .GetRequiredService<IWebSocketSessionControl>()
+                .DisconnectAsync(connection.Session.Id, "logout", token)
+                .AsTask();
+            var close = await ReceiveCloseAsync(connection.Client, token);
+            Assert.Equal("logout", close.Description);
+            Assert.Equal(WebSocketState.Closed, await AnswerCloseAsync(connection, close, token));
+            Assert.True(await disconnect.WaitAsync(RealSocketBound, token));
+            Assert.Equal(0, provider.GetRequiredService<IWebSocketSessionDirectory>().Count);
+            Assert.False(check.Disposed.Task.IsCompleted);
+        }
+        finally
+        {
+            check.Release.TrySetResult();
+        }
+        await check.Disposed.Task.WaitAsync(RealSocketBound, token);
+        Assert.Equal(0, connection.Session.GetInfo().SubscriptionCount);
+    }
+
+    [Fact]
+    public async Task Pending_authorization_times_out_and_a_late_approval_cannot_invoke_the_request()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var check = new PendingAuthorization();
+        await using var provider = BuildPendingGateway(clock, check);
+        var router = provider.GetRequiredService<WebSocketRequestRouter>();
+        var request = new HubFrame
+        {
+            Kind = HubFrameKind.Request,
+            StreamId = Stream(1),
+            Operation = "greet",
+            Payload = "{}"u8.ToArray(),
+        };
+        var response = router.RouteAsync(request, SessionUser("customer-1"), token).AsTask();
+        try
+        {
+            await check.Started.Task.WaitAsync(RealSocketBound, token);
+            clock.Advance(TimeSpan.FromSeconds(3));
+            var fault = await response.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.Equal(HubFaultCodes.Forbidden, fault.Code);
+            Assert.False(check.Disposed.Task.IsCompleted);
+        }
+        finally
+        {
+            check.Release.TrySetResult();
+        }
+        await check.Disposed.Task.WaitAsync(RealSocketBound, token);
+        Assert.Equal(0, clock.PendingTimers);
+    }
+
+    private static ServiceProvider BuildPendingGateway(TestClock clock, PendingAuthorization check)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddAuthorization(options =>
+            options.AddPolicy("audited", policy => policy.AddRequirements(new AuditedRequirement()))
+        );
+        services.AddScoped<IAuthorizationHandler>(_ => new PendingAuditHandler(check));
+        services
+            .AddHostLoom()
+            .UseInMemory()
+            .AddWebSocketGateway(options => options.AuthorizationTimeout = TimeSpan.FromSeconds(3))
+            .AddRequest<Greet, Greeting>("greet", "greeter", "audited")
+            .AddTopic<OrderChanged>("orders.changed", "orders", authorizationPolicy: "audited");
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class PendingAuthorization
+    {
+        public TaskCompletionSource Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Disposed { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class PendingAuditHandler(PendingAuthorization check)
+        : AuthorizationHandler<AuditedRequirement>,
+            IAsyncDisposable
+    {
+        protected override async Task HandleRequirementAsync(
+            AuthorizationHandlerContext context,
+            AuditedRequirement requirement
+        )
+        {
+            check.Started.TrySetResult();
+            await check.Release.Task;
+            context.Succeed(requirement);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            check.Disposed.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task Subject_cap_rejects_extra_session_then_releases_its_place()
     {

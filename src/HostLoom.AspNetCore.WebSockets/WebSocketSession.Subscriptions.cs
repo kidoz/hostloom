@@ -84,7 +84,12 @@ internal sealed partial class WebSocketSession
             return;
         }
 
-        if (!await _router.AuthorizeTopicAsync(topic, frame.Key, _user).ConfigureAwait(false))
+        var authorized = await _router
+            .AuthorizeTopicAsync(topic, frame.Key, _user, _stop.Token)
+            .ConfigureAwait(false);
+        if (_stop.IsCancellationRequested)
+            return;
+        if (!authorized)
         {
             DenySubscription(
                 frame.StreamId,
