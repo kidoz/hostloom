@@ -13,6 +13,150 @@ public sealed class ActorDiagnosticsTests
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ThrowingTimingListenerPreservesTurnAndQueuedAsk(bool fail, bool restart)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Meter.Name == "HostLoom.Actors" && instrument is Histogram<double>)
+                owner.EnableMeasurementEvents(instrument);
+        };
+        var timings = new List<string>();
+        listener.SetMeasurementEventCallback<double>(
+            (instrument, _, _, _) =>
+            {
+                timings.Add(instrument.Name);
+                throw new InvalidOperationException("Listener failed.");
+            }
+        );
+        listener.Start();
+
+        await using var system = new ActorSystem(1, 1, Bound);
+        var cause = new FormatException();
+        var first = new ActorTestProbe<int, int>(2, Bound, value => fail ? throw cause : value);
+        var replacement = new ActorTestProbe<int, int>(1, Bound, value => value);
+        replacement.Release();
+        var creations = 0;
+        var actor = restart
+            ? system.SpawnWithRestart<int, int>(
+                1,
+                Bound,
+                () => ++creations == 1 ? first : replacement
+            )
+            : system.Spawn<int, int>(() => first);
+        var reply = actor.Ref.AskAsync(1, Bound, token).AsTask();
+        Task<int> queued;
+        try
+        {
+            await first.WaitForFirstEntryAsync(token);
+            queued = actor.Ref.AskAsync(2, Bound, token).AsTask();
+        }
+        finally
+        {
+            first.Release();
+        }
+
+        ActorFaultException? fault = null;
+        if (fail)
+        {
+            fault = await Assert
+                .ThrowsAsync<ActorFaultException>(() => reply)
+                .WaitAsync(Bound, token);
+            Assert.Same(cause, fault.InnerException);
+        }
+        else
+            Assert.Equal(1, await reply.WaitAsync(Bound, token));
+
+        if (fail && !restart)
+        {
+            await Assert
+                .ThrowsAsync<ActorTerminatedException>(() => queued)
+                .WaitAsync(Bound, token);
+            var terminal = await Assert
+                .ThrowsAsync<ActorFaultException>(() => actor.Completion)
+                .WaitAsync(Bound, token);
+            Assert.Same(fault, terminal);
+        }
+        else
+        {
+            Assert.Equal(2, await queued.WaitAsync(Bound, token));
+            await actor.StopAsync(token).WaitAsync(Bound, token);
+        }
+        Assert.Equal(fail ? 1 : 0, system.Snapshot.Faults);
+        Assert.Equal(fail && !restart ? 1 : 0, system.Snapshot.Discarded);
+        Assert.Equal(restart ? [2] : Array.Empty<int>(), replacement.Entries);
+        var turns = fail && !restart ? 1 : 2;
+        Assert.Equal(turns, timings.Count(name => name == "hostloom.actors.queue_delay"));
+        Assert.Equal(turns, timings.Count(name => name == "hostloom.actors.turn_duration"));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ThrowingCompletionListenerCannotStrandShutdown(bool spawn, bool fail)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Name == "hostloom.actors.queue_delay")
+                owner.EnableMeasurementEvents(instrument);
+        };
+        var callbacks = 0;
+        listener.MeasurementsCompleted = (_, _) =>
+        {
+            callbacks++;
+            throw new InvalidOperationException("Listener failed.");
+        };
+        listener.Start();
+
+        // Bound disposal explicitly so a broken shutdown task cannot hang this test.
+        var system = new ActorSystem(1, 1, Bound);
+        var cause = new FormatException();
+        var probe = new ActorTestProbe<int, int>(1, Bound, value => fail ? throw cause : value);
+        try
+        {
+            if (spawn)
+            {
+                var actor = system.Spawn<int, int>(() => probe);
+                Assert.Equal(ActorAdmission.Accepted, actor.Ref.TryTell(1));
+                await probe.WaitForFirstEntryAsync(token);
+            }
+            var stop = system.StopAsync(token);
+            var second = system.StopAsync(token);
+            probe.Release();
+            await CheckShutdownAsync(stop);
+            await CheckShutdownAsync(second);
+            Assert.Equal(0, system.Snapshot.Actors);
+            Assert.Equal(1, callbacks);
+        }
+        finally
+        {
+            probe.Release();
+            listener.MeasurementsCompleted = null;
+            await CheckShutdownAsync(system.DisposeAsync().AsTask());
+        }
+
+        async Task CheckShutdownAsync(Task shutdown)
+        {
+            if (!fail)
+                await shutdown.WaitAsync(Bound, token);
+            else
+            {
+                var fault = await Assert
+                    .ThrowsAsync<ActorFaultException>(() => shutdown)
+                    .WaitAsync(Bound, token);
+                Assert.Same(cause, fault.InnerException);
+            }
+        }
+    }
+
     [Fact]
     public async Task MeterReportsMailboxPressureAndExecutionAfterCallerTimeout()
     {

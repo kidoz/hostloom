@@ -87,8 +87,21 @@ internal sealed class ActorDiagnostics : IDisposable
 
     internal void RecordTurn(TimeSpan delay, TimeSpan duration)
     {
-        _delay.Record(delay.TotalSeconds);
-        _duration.Record(duration.TotalSeconds);
+        Record(_delay, delay);
+        Record(_duration, duration);
+    }
+
+    private static void Record(Histogram<double> histogram, TimeSpan elapsed)
+    {
+        try
+        {
+            histogram.Record(elapsed.TotalSeconds);
+        }
+        catch (Exception)
+        {
+            // Listener callbacks run inline. A failed sample must not replace the
+            // handler outcome or prevent the other histogram from being recorded.
+        }
     }
 
     internal void Full() => Interlocked.Increment(ref _full);
@@ -105,5 +118,15 @@ internal sealed class ActorDiagnostics : IDisposable
         Interlocked.Increment(ref _discarded);
     }
 
-    public void Dispose() => _meter.Dispose();
+    public void Dispose()
+    {
+        try
+        {
+            _meter.Dispose();
+        }
+        catch (Exception)
+        {
+            // A listener's MeasurementsCompleted callback cannot own shutdown.
+        }
+    }
 }
