@@ -2,7 +2,10 @@ using System.Threading.Channels;
 
 namespace HostLoom.Actors;
 
-internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessage, TReply>
+internal sealed class ActorCell<TMessage, TReply>
+    : IActorCell,
+        IActorRef<TMessage, TReply>,
+        IWaitingActorRef<TMessage>
 {
     private readonly record struct Envelope(
         TMessage Message,
@@ -19,7 +22,8 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private readonly TimeProvider _clock;
     private readonly ActorDiagnostics _diagnostics;
     private CancellationTokenSource _stopping = new();
-    private readonly int _watchCapacity;
+    private readonly int _capacity;
+    private LinkedList<WaitingTell<TMessage>>? _waiting;
     private ActorWatches<TMessage>? _watches;
     private TaskCompletionSource? _idle;
     private TaskCompletionSource<bool>? _started;
@@ -41,7 +45,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     )
     {
         Lifetime = new(watchGate);
-        _watchCapacity = capacity;
+        _capacity = capacity;
         _mailbox = Channel.CreateBounded<Envelope>(
             new BoundedChannelOptions(capacity)
             {
@@ -68,7 +72,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         {
             if (_closed)
                 return WatchResult.Stopped;
-            _watches ??= new(Lifetime.Gate, _watchCapacity, Wake);
+            _watches ??= new(Lifetime.Gate, _capacity, Wake);
             return _watches.Watch(target, adapt);
         }
     }
@@ -165,6 +169,41 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             return Admit(new(message, _clock.GetTimestamp(), null));
     }
 
+    public ValueTask<ActorAdmission> TellAsync(
+        TMessage message,
+        CancellationToken cancellationToken
+    )
+    {
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_closed || _mailbox.Reader.Count < _capacity || _waiting?.Count >= _capacity)
+                return ValueTask.FromResult(Admit(new(message, _clock.GetTimestamp(), null)));
+
+            var waiter = new WaitingTell<TMessage>(
+                _gate,
+                _waiting ??= new(),
+                message,
+                cancellationToken
+            );
+            return new(waiter.Completion.Task);
+        }
+    }
+
+    // Taking an ordinary envelope frees one position. Fill it before a new sender
+    // can overtake a waiting producer. Notifications leave the mailbox untouched.
+    private void AdmitNextTell()
+    {
+        var admitted = _clock.GetTimestamp();
+        while (_waiting?.First is { Value: var waiter })
+        {
+            if (!waiter.TryClaim())
+                continue;
+            waiter.Completion.SetResult(Admit(new(waiter.Message, admitted, null)));
+            return;
+        }
+    }
+
     public ValueTask<TReply> AskAsync(
         TMessage message,
         TimeSpan timeout,
@@ -238,6 +277,13 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             if (_closed)
                 return;
             _closed = true;
+            while (_waiting?.First is { Value: var waiter })
+            {
+                if (!waiter.TryClaim())
+                    continue;
+                _diagnostics.Stopped();
+                waiter.Completion.SetResult(ActorAdmission.Stopped);
+            }
             _watches?.Close();
             LeaveSupervision();
             if (_children is not null)
@@ -356,7 +402,11 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                     wait = idle.Task;
                 }
                 else
+                {
                     _diagnostics.BeginTurn(notification is not null);
+                    if (notification is null && _waiting is { Count: > 0 })
+                        AdmitNextTell();
+                }
             }
             if (wait is not null)
             {

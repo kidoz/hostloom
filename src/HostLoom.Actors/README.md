@@ -38,6 +38,27 @@ sealed class CatalogCounter : IActor<int, int>
 
 FIFO follows successful admission order. Handlers must await work that touches private state. A handler waiting on a call chain back to itself prevents the awaited turn from running. Pass immutable data and grant callers only the references they may use. State lives in memory and disappears on process exit.
 
+### Internal waiting send trial
+
+The internal `TellAsync` trial lets a sender wait for mailbox space. The
+public `TryTell` and `AskAsync` operations still refuse a full mailbox
+immediately. Direct and hosted references share the same limit.
+
+With capacity 10, an actor can have one active turn, 10 admitted messages
+and up to 10 waiting sends. A further send returns `Full`. Each ordinary
+dequeue admits the oldest remaining waiter before a new sender can take
+the space. `Accepted` confirms admission. Execution can still fail or be
+discarded during shutdown.
+
+Cancellation before admission removes the send and cancels its wait.
+After admission, the mailbox owns the message. Closing admission returns
+`Stopped` to remaining waiters. Only admitted messages count toward queue
+depth, queue delay and discards. A blocked handler can delay admission
+indefinitely, so callers should bound the wait with a cancellation token.
+[Waiting send tests](../../tests/HostLoom.Actors.Tests/ActorTellTests.cs)
+
+### Internal restart and child ownership trials
+
 An internal supervision experiment lets a mailbox replace a failed handler. The executing ask receives the handler fault once. A replacement gets fresh state and processes queued messages in FIFO order through the same reference. Each mailbox counts permitted restarts in a sliding time window. An attempt expires exactly one window after the fault that triggered it. When a fault arrives with no restart available, the actor terminates. Public spawn and public hosted registrations use the stop-on-fault behavior above.
 
 After cleanup, the trial can delay replacement by a fixed interval or use capped exponential backoff with jitter. In exponential mode the first restart uses the initial ceiling. Each further grant doubles that ceiling up to the configured maximum. The runtime samples uniformly from the upper half of the ceiling in whole milliseconds, including both endpoints after rounding the lower bound up. For example, an initial ceiling of 7 ms and a cap of 19 ms give successive ranges of 4–7, 7–14 and 10–19 ms. The next grant starts over at 4–7 ms once a full restart window has elapsed since the last grant. Stopping the actor or system during either delay cancels the replacement, settles queued asks with `ActorTerminatedException`, and reports the handler fault through completion. [Restart contract tests](../../tests/HostLoom.Actors.Tests/ActorRestartTests.cs)

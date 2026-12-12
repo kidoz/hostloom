@@ -10,7 +10,9 @@ internal interface IActorRegistration
 }
 
 // This sender may outlive the host. Keep the service provider and construction scope off it.
-internal sealed class HostedActorRef<TMessage, TReply> : IActorRef<TMessage, TReply>
+internal sealed class HostedActorRef<TMessage, TReply>
+    : IActorRef<TMessage, TReply>,
+        IWaitingActorRef<TMessage>
 {
     private ActorHandle<TMessage, TReply>? _handle;
     public ActorHandle<TMessage, TReply> Handle =>
@@ -20,6 +22,11 @@ internal sealed class HostedActorRef<TMessage, TReply> : IActorRef<TMessage, TRe
     public void Bind(ActorHandle<TMessage, TReply> handle) => Volatile.Write(ref _handle, handle);
 
     public ActorAdmission TryTell(TMessage message) => Handle.Ref.TryTell(message);
+
+    public ValueTask<ActorAdmission> TellAsync(
+        TMessage message,
+        CancellationToken cancellationToken
+    ) => Handle.Cell.TellAsync(message, cancellationToken);
 
     public ValueTask<TReply> AskAsync(
         TMessage message,
