@@ -44,6 +44,11 @@ Await the update before returning. If you use `Task.Run` for independent
 work, pass an immutable snapshot and keep the callback independent of the
 actor instance. See the [discarded task checks](../HostLoom.Analyzers/README.md#hlm0020).
 
+`HLM0021` warns when a handler sleeps or waits synchronously on a task.
+Use `await Task.Delay(delay, stopping)` for a delay and await pending work.
+This frees the thread while the actor retains the turn. Blocking on a recognized
+HostLoom operation produces only `HLM0002`. See the [blocking checks](../HostLoom.Analyzers/README.md#hlm0021).
+
 ## Sending and receiving
 
 | Operation or result | Meaning |

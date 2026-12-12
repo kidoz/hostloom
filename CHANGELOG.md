@@ -8,6 +8,7 @@ are derived from release tags at publish time.
 
 ## [Unreleased]
 
+- `HostLoom.Analyzers` adds `HLM0021` for blocking calls inside local actor handlers. Blocking on a recognized HostLoom operation still produces only `HLM0002`. Both rules skip known zero-timeout polls and completed tasks.
 - `HostLoom.Analyzers` adds `HLM0020` for discarded tasks that can access a local actor after its handler completes, including explicit discards and `Task.Run` callbacks that capture the actor.
 - `HostLoom.Analyzers` adds `HLM0019` for direct `async void` calls and callbacks in experimental local actor handlers.
 - The optional `HostLoom.Analyzers` package adds `HLM0018` for public writable members and common mutable collections in messages sent to experimental local actors.

@@ -40,8 +40,8 @@ covers the cache and lock contracts, whose members all return `ValueTask`.
 For the experimental local actor kernel, HLM0002 covers `AskAsync`, handle and system
 `StopAsync`, and `ActorHandle<TMessage, TReply>.Completion`. It follows a task through
 `Task.WaitAsync` and `ConfigureAwait`, including locals initialized at the point of declaration.
-It skips locals that are reassigned or passed by reference. A timeout limits the wait but
-still leaves the calling thread blocked if you use `.Wait()`. Use
+It skips locals that are reassigned or passed by reference. A positive timeout can
+still block the calling thread. The rule skips known zero-timeout polls. Use
 `await owner.Completion.WaitAsync(timeout)` to wait asynchronously for termination.
 
 ### HLM0003
@@ -231,6 +231,24 @@ state or completes synchronously. The rule does not follow aliases, stored
 delegates, arbitrary wrappers or tasks saved in variables. It leaves awaited,
 returned and joined work alone. Review those paths for correct ordering and
 error handling.
+
+### HLM0021
+
+Inside an experimental local actor's `ReceiveAsync` implementation, `Thread.Sleep`,
+`Task.Wait`, `.Result` and task awaiters' `GetResult()` can tie up a worker thread.
+Await the task or use `await Task.Delay(delay, stopping)` for a delay. The actor
+still owns the current turn while suspended. Other actors can use the worker thread.
+
+The check covers direct calls in the handler, including explicit implementations and
+overrides. It skips nested functions and does not follow calls into helpers. Blocking
+on a recognized HostLoom operation produces only HLM0002, even inside a handler.
+
+Both rules skip known zero-duration waits and common completed values such as
+`Task.CompletedTask`, `Task.FromResult` and `ValueTask.FromResult`. They recognize
+an immediate read of the same local or parameter after a successful completion
+check, a direct `await` or an awaited `Task.WhenAll` with that task as a direct input.
+More complex control flow can still trigger a warning. A completed task can still
+propagate an exception or cancellation.
 
 ## Configuration
 

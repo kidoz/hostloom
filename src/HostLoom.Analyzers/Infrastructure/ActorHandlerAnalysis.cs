@@ -14,8 +14,8 @@ internal static class ActorHandlerAnalysis
     {
         context.RegisterCompilationStartAction(start =>
         {
-            var actor = start.Compilation.GetTypeByMetadataName("HostLoom.Actors.IActor`2");
-            if (actor is null || !AnalyzerSymbolHelpers.IsHostLoomSymbol(actor))
+            var actor = GetContract(start.Compilation);
+            if (actor is null)
                 return;
 
             start.RegisterOperationBlockStartAction(block =>
@@ -26,7 +26,13 @@ internal static class ActorHandlerAnalysis
         });
     }
 
-    private static bool IsHandler(IMethodSymbol method, INamedTypeSymbol actor)
+    public static INamedTypeSymbol? GetContract(Compilation compilation)
+    {
+        var actor = compilation.GetTypeByMetadataName("HostLoom.Actors.IActor`2");
+        return AnalyzerSymbolHelpers.IsHostLoomSymbol(actor) ? actor : null;
+    }
+
+    public static bool IsHandler(IMethodSymbol method, INamedTypeSymbol actor)
     {
         if (
             method.IsStatic

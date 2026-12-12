@@ -51,7 +51,7 @@ implements:
   lifetime-aware aliases and positional open generics;
 - a composition ledger that reports registration decisions, including the
   components deliberately left out, once at host startup;
-- compile-time analyzers `HLM0001`–`HLM0008` and `HLM0017`–`HLM0020` for asynchronous
+- compile-time analyzers `HLM0001`–`HLM0008` and `HLM0017`–`HLM0021` for asynchronous
   calls, dependency injection, mapping, cache keys and local actors;
 - liveness and readiness health checks, and an execution-free pipeline probe;
 - in-memory, RabbitMQ, and Kafka broker adapters;
@@ -166,8 +166,8 @@ mapping dispatcher captured in a singleton (`HLM0006`), a secret interpolated in
 key (`HLM0007`), and a get-or-create factory that ignores the cancellation token it was handed
 (`HLM0008`), and a generic map whose completeness cannot be verified (`HLM0017`, informational).
 For experimental local actors, the development build also warns about mutable messages
-(`HLM0018`), `async void` work (`HLM0019`) and discarded tasks that can access the actor
-after its turn ends (`HLM0020`).
+(`HLM0018`), `async void` work (`HLM0019`), discarded tasks that can access the actor
+after its turn ends (`HLM0020`) and blocking calls inside handlers (`HLM0021`).
 See the [analyzer rule reference](src/HostLoom.Analyzers/README.md).
 
 ## Quick start

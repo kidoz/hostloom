@@ -20,6 +20,7 @@ repository.
 | `HLM0018` | A local actor message with publicly writable class members or common mutable collections |
 | `HLM0019` | Direct `async void` calls or conversions to void-returning async callbacks in a local actor handler |
 | `HLM0020` | A discarded `Task` or `ValueTask` that can access the actor after the handler returns |
+| `HLM0021` | `Thread.Sleep` or a synchronous task wait inside a local actor handler |
 
 ## Why these rules exist
 
@@ -64,6 +65,12 @@ repository.
   that reference the actor and `Task.Run` callbacks that capture it. Await
   the work or include it in the handler's result. The check cannot prove
   that a task writes state and does not trace stored tasks or delegates.
+- **`HLM0021`** — a handler that sleeps or blocks on `.Wait()`, `.Result`
+  or a task awaiter's `GetResult()` occupies a worker thread. Await the
+  operation or use `Task.Delay` with the stopping token. Recognized HostLoom
+  operations receive only `HLM0002`. Both rules skip known zero-timeout
+  polls, common completed task factories and immediate reads guarded by
+  a successful completion check on the same local or parameter.
 
 ## Mapping completeness boundaries
 

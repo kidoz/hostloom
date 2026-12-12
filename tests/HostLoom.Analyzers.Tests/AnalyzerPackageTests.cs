@@ -92,6 +92,8 @@ public sealed class AnalyzerPackageTests
             Assert.Contains("warning HLM0019", build.Output, StringComparison.Ordinal);
             Assert.Contains("async void operation", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0020", build.Output, StringComparison.Ordinal);
+            Assert.Contains("warning HLM0021", build.Output, StringComparison.Ordinal);
+            Assert.Contains("'Thread.Sleep'", build.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("warning CS4014", build.Output, StringComparison.Ordinal);
             Assert.Contains(
                 "Discarded work from 'UpdateAsync'",
@@ -310,6 +312,7 @@ public sealed class AnalyzerPackageTests
 
             public ValueTask<int> ReceiveAsync(int message, CancellationToken stopping)
             {
+                Thread.Sleep(1);
                 Record(message);
                 _ = UpdateAsync(message);
                 return ValueTask.FromResult(message);
