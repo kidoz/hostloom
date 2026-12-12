@@ -285,11 +285,74 @@ public sealed class ActorTraceTests
         Assert.Equal(declineSample ? 1 : 0, sampled);
     }
 
+    [Fact]
+    public async Task AlternatingSamplesKeepYieldingTurnsAndTheirParentsIsolated()
+    {
+        var local = new AsyncLocal<int>();
+        var sampled = 0;
+        var leaked = false;
+        var turns = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "HostLoom.Actors",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+            {
+                leaked |= Activity.Current is not null || local.Value != 0;
+                return ++sampled % 2 == 0
+                    ? ActivitySamplingResult.AllDataAndRecorded
+                    : ActivitySamplingResult.None;
+            },
+            ActivityStopped = turns.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var kit = new ActorTestKit(1, 1, Bound);
+        var owner = kit.System.Spawn<int, int>(() =>
+            new Worker(
+                (value, _) =>
+                {
+                    // Change ambient state synchronously, before returning an incomplete operation.
+                    local.Value = value;
+                    return FinishAsync(Activity.Current);
+                }
+            )
+        );
+        async ValueTask<int> FinishAsync(Activity? turn)
+        {
+            await Task.Yield();
+            Assert.Same(turn, Activity.Current);
+            Assert.Equal(local.Value % 2 == 0, turn is not null);
+            return local.Value;
+        }
+
+        for (var value = 1; value <= 128; value++)
+        {
+            using var producer = Producer();
+            Assert.Equal(value, await Ask(owner, value));
+            Assert.Same(producer, Activity.Current);
+            Assert.Equal(0, local.Value);
+            if (value % 2 == 0)
+            {
+                AssertTurn(Assert.Single(turns), producer.Context);
+                turns.Clear();
+            }
+            else
+                Assert.Empty(turns);
+        }
+        Assert.False(leaked);
+        Assert.Equal(128, sampled);
+    }
+
     [Theory]
-    [InlineData("sample")]
-    [InlineData("start")]
-    [InlineData("stop")]
-    public async Task ThrowingListenerCannotReplaceAReplyOrTheOriginalFault(string stage)
+    [InlineData("sample", false)]
+    [InlineData("start", false)]
+    [InlineData("stop", false)]
+    [InlineData("sample", true)]
+    [InlineData("start", true)]
+    [InlineData("stop", true)]
+    public async Task ThrowingListenerCannotReplaceAReplyOrTheOriginalFault(
+        string stage,
+        bool suspend
+    )
     {
         var failures = 0;
         void Observe(string callback)
@@ -314,8 +377,14 @@ public sealed class ActorTraceTests
         ActivitySource.AddActivityListener(listener);
         await using var kit = new ActorTestKit(1, 1, Bound);
         var cause = new FormatException("Invalid item");
+        int Reply(int value) => value < 0 ? throw cause : value;
+        async ValueTask<int> YieldThenReplyAsync(int value)
+        {
+            await Task.Yield();
+            return Reply(value);
+        }
         var owner = kit.System.Spawn<int, int>(() =>
-            new Worker((value, _) => value < 0 ? throw cause : new(value))
+            new Worker((value, _) => suspend ? YieldThenReplyAsync(value) : new(Reply(value)))
         );
         using var producer = Producer();
         Assert.Equal(1, await Ask(owner, 1));

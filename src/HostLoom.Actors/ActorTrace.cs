@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace HostLoom.Actors;
 
@@ -23,6 +24,9 @@ internal sealed class ActorTrace
 
     // Isolate Activity.Current changes from the mailbox loop, including when
     // the handler completes synchronously or a listener throws during stop.
+    // The mailbox awaits this private ValueTask exactly once. Reuse its state
+    // machine when the handler yields, even if sampling declined the turn.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     internal async ValueTask<TReply> ReceiveAsync<TMessage, TReply>(
         IActor<TMessage, TReply> actor,
         TMessage message,
