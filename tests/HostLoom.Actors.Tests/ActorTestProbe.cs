@@ -11,9 +11,7 @@ internal sealed class ActorTestProbe<TMessage, TReply>(
 {
     private readonly Lock _gate = new();
     private readonly List<TMessage> _entries = [];
-    private readonly TaskCompletionSource _entered = new(
-        TaskCreationOptions.RunContinuationsAsynchronously
-    );
+    private readonly Dictionary<int, TaskCompletionSource<TMessage>> _pending = [];
     private readonly TaskCompletionSource _release = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
@@ -28,7 +26,26 @@ internal sealed class ActorTestProbe<TMessage, TReply>(
     }
 
     internal Task WaitForFirstEntryAsync(CancellationToken cancellationToken) =>
-        _entered.Task.WaitAsync(waitBound, cancellationToken);
+        WaitForEntryAsync(0, cancellationToken);
+
+    // Concurrent observers share a signal for the same zero-based entry,
+    // but cancel their waits independently.
+    internal Task<TMessage> WaitForEntryAsync(int index, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, entryLimit);
+        lock (_gate)
+        {
+            if (index < _entries.Count)
+                return Task.FromResult(_entries[index]);
+            if (!_pending.TryGetValue(index, out var signal))
+            {
+                signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _pending.Add(index, signal);
+            }
+            return signal.Task.WaitAsync(waitBound, cancellationToken);
+        }
+    }
 
     internal void Release() => _release.TrySetResult();
 
@@ -43,12 +60,11 @@ internal sealed class ActorTestProbe<TMessage, TReply>(
                 );
             _entries.Add(message);
             first = _entries.Count == 1;
+            if (_pending.Remove(_entries.Count - 1, out var signal))
+                signal.SetResult(message);
         }
         if (first)
-        {
-            _entered.SetResult();
             await _release.Task.WaitAsync(waitBound, stopping);
-        }
         return reply(message);
     }
 }

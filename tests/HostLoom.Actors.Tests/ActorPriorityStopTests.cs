@@ -17,9 +17,9 @@ public sealed class ActorPriorityStopTests
     public async Task StopWithTenThousandQueuedMessagesAndWaitingSenders(bool priority)
     {
         const int capacity = 10_000;
-        await using var system = new ActorSystem(1, capacity, Bound);
-        var probe = new ActorTestProbe<int, int>(capacity + 1, Bound, x => x);
-        var owner = system.Spawn<int, int>(() => probe);
+        await using var kit = new ActorTestKit(1, capacity, Bound);
+        var system = kit.System;
+        var (owner, probe) = kit.SpawnProbe<int, int>(capacity + 1, x => x);
         var active = owner.Ref.AskAsync(0, Bound, Token).AsTask();
         var replies = new List<Task<int>>();
         try
@@ -38,12 +38,13 @@ public sealed class ActorPriorityStopTests
                 .ToArray();
             Assert.All(waiting, wait => Assert.False(wait.IsCompleted));
             Assert.Equal(capacity, system.Snapshot.Queued);
+            var terminated = owner.ExpectTerminatedAsync(Token);
             var stop = priority ? owner.StopAfterCurrentTurnAsync(Token) : owner.StopAsync(Token);
             Assert.All(
                 await Task.WhenAll(waiting).WaitAsync(Bound, Token),
                 r => Assert.Equal(ActorAdmission.Stopped, r)
             );
-            Assert.Equal(ActorAdmission.Stopped, owner.Ref.TryTell(-5));
+            owner.Ref.ExpectTellRefused(-5, ActorAdmission.Stopped);
             Assert.Equal(5, system.Snapshot.Stopped);
             Assert.Equal(1, system.Snapshot.Executing);
             Assert.Equal(priority ? 0 : capacity, system.Snapshot.Queued);
@@ -59,10 +60,12 @@ public sealed class ActorPriorityStopTests
                 Assert.All(replies, reply => Assert.False(reply.IsCompleted));
             Assert.False(active.IsCompleted);
             Assert.False(stop.IsCompleted);
+            Assert.False(terminated.IsCompleted);
             Assert.Equal(1, system.Snapshot.Actors);
             probe.Release();
             Assert.Equal(0, await active.WaitAsync(Bound, Token));
             await stop.WaitAsync(Bound, Token);
+            await terminated;
             if (!priority)
                 Assert.Equal(
                     Enumerable.Range(1, 100).Select(i => i * 100),

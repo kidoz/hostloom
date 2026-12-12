@@ -50,9 +50,7 @@ public sealed class ActorWatchTests
         if (fail)
         {
             Assert.Equal(ActorAdmission.Accepted, target.Ref.TryTell(-1));
-            failure = await Assert
-                .ThrowsAsync<ActorFaultException>(() => target.Completion)
-                .WaitAsync(Bound, Token);
+            failure = Assert.IsType<ActorFaultException>(await target.ExpectFaultedAsync(Token));
         }
         else
             await StopAsync(target);
@@ -145,10 +143,12 @@ public sealed class ActorWatchTests
         var probe = new ActorTestProbe<Terminated<int, int>, int>(2, Bound, _ => 0);
         probe.Release();
         var watcher = system.Spawn<Terminated<int, int>, int>(() => probe);
+        var terminated = target.ExpectFaultedAsync(Token);
         var stop = StopAsync(target);
         try
         {
             await entered.Task.WaitAsync(Bound, Token);
+            Assert.False(terminated.IsCompleted);
             Assert.Equal(WatchResult.Accepted, watcher.Watch(target, notice => notice));
             if (cancel)
             {
@@ -162,6 +162,7 @@ public sealed class ActorWatchTests
             release.TrySetResult();
         }
         Assert.Same(failure, await Assert.ThrowsAsync<FormatException>(() => stop));
+        Assert.Same(failure, await terminated);
         Assert.False(watcher.Unwatch(target));
         await StopAsync(watcher);
         if (cancel)

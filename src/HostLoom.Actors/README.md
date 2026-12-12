@@ -211,3 +211,18 @@ Avoid adding the total to its components. These counters retain no payloads.
 Timing measurements and meter disposal tolerate exceptions from listener callbacks. A failed measurement can be lost. Callbacks run synchronously, so keep them brief to avoid delaying turns or shutdown.
 
 Limits bound the number of owned messages. Choose payload and state limits for the application. For a workload comparison against a private channel consumer, run `dotnet run -c Release --project benchmarks/HostLoom.Benchmarks -- --actor-catalog`. [Comparison harness](../../benchmarks/HostLoom.Benchmarks/ActorCatalogComparison.cs)
+
+## Testing mailbox behavior
+
+The [internal TestKit](../../tests/HostLoom.Actors.Tests/ActorTestKit.cs) lives
+in the Actor test project. Each kit owns a real actor system and a separate
+test clock. Use `SpawnProbe` to hold the first turn, wait for the probe to
+record it, then fill the mailbox. `ExpectTellRefused` and
+`ExpectAskRefusedAsync` distinguish `Full` from `Stopped`.
+
+Call `AdvanceTime` to drive actor deadlines. Await the reply or an indexed
+[probe entry](../../tests/HostLoom.Actors.Tests/ActorTestProbe.cs) to observe
+the result. Release held turns in a `finally` block. `ExpectTerminatedAsync`
+and `ExpectFaultedAsync` observe completion after cleanup without requesting
+a stop. Test waits have a separate real-time limit so a stalled test can
+fail even when its clock stands still. [TestKit cases](../../tests/HostLoom.Actors.Tests/ActorTestKitTests.cs)

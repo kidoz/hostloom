@@ -43,11 +43,8 @@ public sealed class ActorTellTests
 
             var first = sender.TellAsync(11, late.Token).AsTask();
             Assert.False(first.IsCompleted);
-            Assert.Equal(ActorAdmission.Full, sender.TryTell(-1));
-            var error = await Assert.ThrowsAsync<ActorAdmissionException>(() =>
-                sender.AskAsync(-2, Bound, Token).AsTask()
-            );
-            Assert.Equal(ActorAdmission.Full, error.Reason);
+            sender.ExpectTellRefused(-1, ActorAdmission.Full);
+            await sender.ExpectAskRefusedAsync(-2, ActorAdmission.Full, Token);
 
             var others = Enumerable
                 .Range(12, 9)
@@ -64,7 +61,7 @@ public sealed class ActorTellTests
             await late.CancelAsync();
             Assert.All(others, t => Assert.False(t.IsCompleted));
             Assert.Equal(10, system.Snapshot.Queued);
-            Assert.Equal(ActorAdmission.Full, sender.TryTell(-4));
+            sender.ExpectTellRefused(-4, ActorAdmission.Full);
 
             worker.Rest.Release();
             var results = await Task.WhenAll(others).WaitAsync(Bound, Token);

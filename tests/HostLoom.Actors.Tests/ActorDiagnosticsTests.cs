@@ -218,21 +218,19 @@ public sealed class ActorDiagnosticsTests
             Assert.Equal(0, counts["hostloom.actors.stopped_sends"]);
         }
 
-        var clock = new TestClock();
-        await using var system = new ActorSystem(1, 1, Bound, clock);
-        var probe = new ActorTestProbe<int, int>(2, Bound, value => value);
-        var actor = system.Spawn<int, int>(() => probe);
+        await using var kit = new ActorTestKit(1, 1, Bound);
+        var (actor, probe) = kit.SpawnProbe<int, int>(2, value => value);
         try
         {
             Assert.Equal(ActorAdmission.Accepted, actor.Ref.TryTell(1));
             await probe.WaitForFirstEntryAsync(token);
-            clock.Advance(TimeSpan.FromMilliseconds(250));
+            kit.AdvanceTime(TimeSpan.FromMilliseconds(250));
             var budget = TimeSpan.FromMilliseconds(125);
             var queued = actor.Ref.AskAsync(2, budget, token).AsTask();
-            Assert.Equal(ActorAdmission.Full, actor.Ref.TryTell(3));
+            actor.Ref.ExpectTellRefused(3, ActorAdmission.Full);
             AssertMailboxCounts(population: 1, queued: 1, executing: 1, timeouts: 0);
 
-            clock.Advance(budget);
+            kit.AdvanceTime(budget);
             await Assert.ThrowsAsync<TimeoutException>(() => queued).WaitAsync(Bound, token);
             AssertMailboxCounts(population: 1, queued: 1, executing: 1, timeouts: 1);
             Assert.Equal([1], probe.Entries);
@@ -266,13 +264,9 @@ public sealed class ActorDiagnosticsTests
                 .Where(s => s.Instrument.Name == "hostloom.actors.turn_duration")
                 .Select(s => s.Seconds)
         );
-        var failing = system.Spawn<int, int>(() =>
-            new ActorTestProbe<int, int>(0, Bound, value => value)
-        );
+        var (failing, _) = kit.SpawnProbe<int, int>(0, value => value);
         Assert.Equal(ActorAdmission.Accepted, failing.Ref.TryTell(1));
-        await Assert
-            .ThrowsAsync<ActorFaultException>(() => failing.Completion)
-            .WaitAsync(Bound, token);
+        Assert.IsType<ActorFaultException>(await failing.ExpectFaultedAsync(token));
         using var exported = new StringWriter(CultureInfo.InvariantCulture);
         RegionalCatalogMetrics.Write(exported);
         Assert.Equal(

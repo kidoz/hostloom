@@ -79,11 +79,8 @@ public sealed class ActorSystemTests
             await probe.WaitForFirstEntryAsync(Token);
             reply = first.Ref.AskAsync(2, Bound, Token);
             Assert.Equal(ActorAdmission.Accepted, first.Ref.TryTell(3));
-            Assert.Equal(ActorAdmission.Full, first.Ref.TryTell(4));
-            var rejected = await Assert.ThrowsAsync<ActorAdmissionException>(async () =>
-                await first.Ref.AskAsync(5, Bound, Token)
-            );
-            Assert.Equal(ActorAdmission.Full, rejected.Reason);
+            first.Ref.ExpectTellRefused(4, ActorAdmission.Full);
+            await first.Ref.ExpectAskRefusedAsync(5, ActorAdmission.Full, Token);
             Assert.Equal(2, system.Snapshot.Queued);
             Assert.Equal(1, system.Snapshot.Executing);
 
@@ -93,7 +90,7 @@ public sealed class ActorSystemTests
             Assert.Equal(6, await other.Ref.AskAsync(6, Bound, Token));
             drain = first.StopAsync(Token);
             Assert.False(drain.IsCompleted);
-            Assert.Equal(ActorAdmission.Stopped, first.Ref.TryTell(7));
+            first.Ref.ExpectTellRefused(7, ActorAdmission.Stopped);
         }
         finally
         {
@@ -105,17 +102,16 @@ public sealed class ActorSystemTests
         var replacement = system.Spawn<int, int>(() =>
             new Worker((value, _) => ValueTask.FromResult(value))
         );
-        Assert.Equal(ActorAdmission.Stopped, first.Ref.TryTell(8));
+        first.Ref.ExpectTellRefused(8, ActorAdmission.Stopped);
+        await first.Ref.ExpectAskRefusedAsync(8, ActorAdmission.Stopped, Token);
         Assert.Equal(9, await replacement.Ref.AskAsync(9, Bound, Token));
     }
 
     [Fact]
     public async Task CancelledAndTimedOutAsks_KeepAdmittedCommands()
     {
-        var clock = new TestClock();
-        await using var system = new ActorSystem(1, 3, Bound, clock);
-        var probe = new ActorTestProbe<int, int>(3, Bound, value => value);
-        var actor = system.Spawn<int, int>(() => probe);
+        await using var kit = new ActorTestKit(1, 3, Bound);
+        var (actor, probe) = kit.SpawnProbe<int, int>(3, value => value);
         using var cancellation = new CancellationTokenSource();
         try
         {
@@ -129,9 +125,13 @@ public sealed class ActorSystemTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
                 await actor.Ref.AskAsync(4, Bound, cancellation.Token)
             );
-            clock.Advance(Bound);
+            var tick = TimeSpan.FromTicks(1);
+            kit.AdvanceTime(Bound - tick);
+            Assert.False(expires.IsCompleted);
+            kit.AdvanceTime(tick);
             await Assert.ThrowsAsync<TimeoutException>(() => expires).WaitAsync(Bound, Token);
-            Assert.Equal(1, system.Snapshot.Timeouts);
+            Assert.Equal(1, kit.System.Snapshot.Timeouts);
+            Assert.Equal([1], probe.Entries);
         }
         finally
         {
@@ -139,7 +139,7 @@ public sealed class ActorSystemTests
         }
         await actor.StopAsync(Token).WaitAsync(Bound, Token);
         Assert.Equal([1, 2, 3], probe.Entries);
-        Assert.Equal(0, clock.PendingTimers);
+        Assert.Equal(0, kit.Clock.PendingTimers);
     }
 
     [Theory]
@@ -181,9 +181,7 @@ public sealed class ActorSystemTests
         if (failing is not null)
             await Assert.ThrowsAsync<ActorFaultException>(() => failing);
         await Assert.ThrowsAsync<ActorTerminatedException>(() => queued);
-        var fault = await Assert.ThrowsAsync<ActorFaultException>(() =>
-            actor.Completion.WaitAsync(Bound, Token)
-        );
+        var fault = Assert.IsType<ActorFaultException>(await actor.ExpectFaultedAsync(Token));
         Assert.IsType<FormatException>(fault.InnerException);
         Assert.Equal(1, disposed);
         Assert.Equal(1, system.Snapshot.Discarded);
@@ -199,8 +197,8 @@ public sealed class ActorSystemTests
     [Fact]
     public async Task GraceExpiry_DiscardsQueue_ButRetainsActiveActorUntilActualCompletion()
     {
-        var clock = new TestClock();
-        await using var system = new ActorSystem(1, 1, Bound, clock);
+        await using var kit = new ActorTestKit(1, 1, Bound);
+        var system = kit.System;
         var entered = Signal();
         var cancelled = Signal();
         var release = Signal();
@@ -224,7 +222,7 @@ public sealed class ActorSystemTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             system.StopAsync(new CancellationToken(true))
         );
-        clock.Advance(Bound);
+        kit.AdvanceTime(Bound);
         await cancelled.Task.WaitAsync(Bound, Token);
         await Assert.ThrowsAsync<ActorTerminatedException>(() => pending.WaitAsync(Bound, Token));
         Assert.False(disposed.Task.IsCompleted);
