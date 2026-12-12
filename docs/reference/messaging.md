@@ -174,6 +174,12 @@ reaches the handler pipeline, the switch can still refuse it. The transport
 retains the request for retry. Once execution begins, a suspension from a
 nested operation follows the normal request fault path.
 
+After an event has decoded successfully, a `MalformedEnvelopeException` or
+`RequestExpiredException` from its receive pipeline signals a processing
+failure. The dispatcher wraps it in an `InvalidOperationException` and
+preserves the cause in `InnerException`. Kafka rewinds the event for redelivery.
+A malformed inbound envelope still follows the transport's malformed-record policy.
+
 ## Outbox
 
 `UseOutbox<TStore>()` routes every `IPublishEndpoint.PublishAsync` through an

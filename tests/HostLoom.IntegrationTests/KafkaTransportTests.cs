@@ -375,8 +375,12 @@ public sealed class KafkaTransportTests : IAsyncLifetime
         Assert.Equal(0, listener.Sum(Rewound));
     }
 
-    [Fact(Skip = BrokerAvailability.KafkaSkip, SkipUnless = nameof(Available))]
-    public async Task A_failed_event_is_rewound_and_redelivered_before_its_offset_is_committed()
+    [Theory(Skip = BrokerAvailability.KafkaSkip, SkipUnless = nameof(Available))]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_event_is_rewound_and_redelivered_before_its_offset_is_committed(
+        bool malformedDownstreamReply
+    )
     {
         var topic = await CreateTopicAsync("invoices");
         using var loop = new MeterCapture(KafkaDiagnostics.MeterName, DestinationTag, topic);
@@ -385,6 +389,9 @@ public sealed class KafkaTransportTests : IAsyncLifetime
         // Taken inside the handler, on the consumer loop, before the redelivery can be committed.
         deliveries.OnAttempt = attempt =>
         {
+            if (attempt == 1 && malformedDownstreamReply)
+                throw new MalformedEnvelopeException("A downstream reply was malformed.");
+
             if (attempt == 2)
             {
                 atRedelivery = (loop.Sum(Rewound), loop.Sum(Committed));

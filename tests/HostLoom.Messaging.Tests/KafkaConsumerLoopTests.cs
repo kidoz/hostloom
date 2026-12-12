@@ -245,6 +245,41 @@ public sealed class KafkaConsumerLoopTests
         Assert.Equal(1, handled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_valid_event_is_rewound_when_a_nested_message_fails(bool expired)
+    {
+        var attempts = 0;
+        using var host = await WireEnvelopeValidationTests.StartAsync(() =>
+        {
+            if (++attempts != 1)
+                return;
+            if (expired)
+                throw new RequestExpiredException("catalog", DateTimeOffset.UnixEpoch);
+            throw new MalformedEnvelopeException("A downstream reply was malformed.");
+        });
+        var broker = (WireEnvelopeValidationTests.FrameBroker)
+            host.Services.GetRequiredService<IRequestBroker>();
+        var frame = EventFrame(TypeName<WireEnvelopeValidationTests.Placed>());
+        var log = new PartitionLog("orders", 1) { ValueAt = _ => frame };
+
+        await using (
+            Start(
+                log,
+                (record, _) => broker.DeliverEventAsync("orders", record.Message.Value),
+                retryIndefinitely: true
+            )
+        )
+        {
+            await WaitUntilAsync(() => log.Commits.Count == 1, "the redelivery commits");
+        }
+
+        Assert.Equal(2, attempts);
+        Assert.Equal([0], log.Seeks.Select(seek => seek.Offset.Value));
+        Assert.Equal([1], log.Commits.Select(commit => commit.Offset.Value));
+    }
+
     [Fact]
     public async Task Application_invalid_data_exception_uses_the_redelivery_policy()
     {

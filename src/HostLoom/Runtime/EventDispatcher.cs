@@ -101,10 +101,19 @@ internal sealed class EventDispatcher(
             // The listener is stopping; like a cancelled request, that is not a fault.
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             activity?.SetStatus(ActivityStatusCode.Error);
             HostLoomDiagnostics.Faults.Add(1, tags);
+
+            // This event was decoded before entering the pipeline. A nested operation can
+            // fail decoding its own reply or encoding a send. Committing this event as
+            // malformed or expired would lose a delivery whose subscriber failed.
+            if (exception is MalformedEnvelopeException or RequestExpiredException)
+                throw new InvalidOperationException(
+                    "A messaging operation failed while processing the event.",
+                    exception
+                );
 
             // No fault envelope exists for an event: there is nobody to answer. The failure goes
             // back to the transport, which decides whether to redeliver or dead-letter.
