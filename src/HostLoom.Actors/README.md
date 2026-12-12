@@ -159,6 +159,37 @@ Register `AddLocalActorSystem` before services that start sending during host st
 
 The internal hosted restart trial gives each replacement a fresh DI scope. The previous scope finishes asynchronous disposal before the replacement resolves its dependencies. A queued ask sent through the original reference reaches the replacement. If its constructor throws, the adapter awaits disposal of any dependencies already resolved in that scope. Actor completion reports both the handler fault and the construction error. Host shutdown joins scope cleanup even when the grace period expires. [Hosted restart tests](../../tests/HostLoom.Actors.Tests/HostedActorRestartTests.cs)
 
+### Passive hosted readiness
+
+To include the experimental hosted actors in .NET readiness checks, import
+`HostLoom.Actors.DependencyInjection` and `Microsoft.Extensions.DependencyInjection`.
+Add this line alongside the actor registrations before building the host.
+
+```csharp
+builder.Services.AddHealthChecks().AddLocalActorReadiness();
+```
+
+The check defaults to `hostloom-actors-ready` with the `ready` tag. An
+optional `readinessName` overrides the name. The first registration wins.
+Liveness checks are unchanged. The check is healthy when at least one
+`AddLocalActor` registration exists and all registered actors have bound
+their references, have open admission and are outside replacement.
+Directly spawned actors and application-owned routes are outside this check.
+
+The health report contains the `registered` total and counts for
+`notStarted`, `starting`, `ready`, `restarting`, `stopping`, `stopped`
+and `faulted`. The separate `full` count overlaps open registrations.
+A saturated actor can still be ready. A send can still return `Full`.
+During cleanup a bound registration reports `stopping` until completion
+determines its final outcome.
+
+Each registration is sampled independently. The check sends no messages
+and cannot establish handler progress or dependency health. The report
+omits actor names, messages and exception details.
+[Hosted readiness tests](../../tests/HostLoom.Actors.Tests/HostedActorReadinessTests.cs)
+
+### Catalog examples
+
 The runnable catalog example submits an observation, queries the resulting state through HostLoom messaging and checks the reply. From the repository root run `dotnet run -c Release --project examples/HostLoom.Examples.Actors`. [Example](../../examples/HostLoom.Examples.Actors/Program.cs)
 
 For a worker that holds state across I/O, run `dotnet run -c Release --project examples/HostLoom.Examples.Actors -- --refresh`. This example loads a versioned catalog file, shares overlapping refresh attempts and preserves the last published snapshot when a newer file is unavailable. [Regional catalog worker](../../examples/HostLoom.Examples.Actors/RegionalCatalog.cs) · [Semaphore comparison and timeout checks](../../benchmarks/HostLoom.Benchmarks/CatalogRefreshPilot.md)

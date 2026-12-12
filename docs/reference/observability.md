@@ -301,6 +301,14 @@ come from listeners, subscriptions, and the reply consumer alike and name the to
 A transport that does not implement `IBrokerHealthProbe` is treated as
 reachable — "cannot tell" must not read as "broken".
 
+The experimental, non-packable local actor hosting adapter offers
+`services.AddHealthChecks().AddLocalActorReadiness()`. Its default check
+`hostloom-actors-ready` has the `ready` tag. It requires at least one
+hosted actor and checks that every registration is bound, open and outside
+handler replacement. It sends no messages. A full mailbox contributes to
+the separate `full` count and can remain ready. Directly spawned actors
+and liveness checks are unaffected.
+
 `AddHealthChecks()` on the caching and locking builders registers readiness
 checks `hostloom-cache-ready` and `hostloom-lock-ready`, tagged `ready`, that
 ask the store's `ICacheStoreHealthProbe` or the provider's

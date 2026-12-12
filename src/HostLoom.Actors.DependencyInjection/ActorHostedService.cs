@@ -6,6 +6,7 @@ namespace HostLoom.Actors.DependencyInjection;
 
 internal interface IActorRegistration
 {
+    (HostedActorState State, bool Full) Readiness { get; }
     ValueTask StartAsync(ActorSystem system, CancellationToken cancellationToken);
 }
 
@@ -15,9 +16,9 @@ internal sealed class HostedActorRef<TMessage, TReply>
         IWaitingActorRef<TMessage>
 {
     private ActorHandle<TMessage, TReply>? _handle;
+    internal ActorHandle<TMessage, TReply>? BoundHandle => Volatile.Read(ref _handle);
     public ActorHandle<TMessage, TReply> Handle =>
-        Volatile.Read(ref _handle)
-        ?? throw new InvalidOperationException("The actor has not started.");
+        BoundHandle ?? throw new InvalidOperationException("The actor has not started.");
 
     public void Bind(ActorHandle<TMessage, TReply> handle) => Volatile.Write(ref _handle, handle);
 
@@ -41,15 +42,52 @@ internal sealed class ActorRegistration<TMessage, TReply>(
     ActorRestartOptions? restart
 ) : IActorRegistration
 {
+    private volatile HostedActorState _startup;
     internal HostedActorRef<TMessage, TReply> Reference { get; } = new();
+
+    public (HostedActorState State, bool Full) Readiness
+    {
+        get
+        {
+            if (Reference.BoundHandle is not { } handle)
+                return (_startup, false);
+
+            var sample = handle.Cell.InspectAdmission();
+            if (sample.Open)
+                return (
+                    sample.Restarting ? HostedActorState.Restarting : HostedActorState.Ready,
+                    sample.Full
+                );
+            if (!handle.Completion.IsCompleted)
+                return (HostedActorState.Stopping, false);
+            return (
+                handle.Completion.IsFaulted ? HostedActorState.Faulted : HostedActorState.Stopped,
+                false
+            );
+        }
+    }
 
     public async ValueTask StartAsync(ActorSystem system, CancellationToken cancellationToken)
     {
-        var handle = await system
-            .SpawnAsync<TMessage, TReply>(CreateAsync, restart)
-            .ConfigureAwait(false);
-        await handle.Cell.WaitForStartAsync(cancellationToken).ConfigureAwait(false);
-        Reference.Bind(handle);
+        _startup = HostedActorState.Starting;
+        try
+        {
+            var handle = await system
+                .SpawnAsync<TMessage, TReply>(CreateAsync, restart)
+                .ConfigureAwait(false);
+            await handle.Cell.WaitForStartAsync(cancellationToken).ConfigureAwait(false);
+            Reference.Bind(handle);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _startup = HostedActorState.Stopped;
+            throw;
+        }
+        catch
+        {
+            _startup = HostedActorState.Faulted;
+            throw;
+        }
     }
 
     private async ValueTask<IActor<TMessage, TReply>> CreateAsync()

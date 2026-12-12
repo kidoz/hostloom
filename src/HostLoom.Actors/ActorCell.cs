@@ -31,6 +31,7 @@ internal sealed class ActorCell<TMessage, TReply>
     private Task? _abortCallbacks;
     private TaskCompletionSource? _admissionClosed;
     private bool _closed;
+    private bool _restarting;
     private bool _priorityStop;
     private bool _finishing;
 
@@ -135,6 +136,17 @@ internal sealed class ActorCell<TMessage, TReply>
             lock (_gate)
                 return !_closed;
         }
+    }
+
+    // Sample one cell without taking a turn, reserving space or recording a send.
+    internal (bool Open, bool Full, bool Restarting) InspectAdmission()
+    {
+        lock (_gate)
+            return (
+                !_closed,
+                _mailbox.Reader.Count == _capacity,
+                _restarting || _sibling?.RestartReason is not null
+            );
     }
 
     internal void Start(IActor<TMessage, TReply> actor, ActorRestart<TMessage, TReply>? restart)
@@ -382,6 +394,7 @@ internal sealed class ActorCell<TMessage, TReply>
 
     private CancellationTokenSource ReplaceStoppingToken()
     {
+        _restarting = true;
         var previous = _stopping;
         _stopping = new();
         return previous;
@@ -568,7 +581,10 @@ internal sealed class ActorCell<TMessage, TReply>
                 failure = null;
                 Task ready;
                 lock (_gate)
+                {
+                    _restarting = false;
                     ready = _sibling?.ReplacementReady() ?? Task.CompletedTask;
+                }
                 await ready.ConfigureAwait(false);
             }
         }

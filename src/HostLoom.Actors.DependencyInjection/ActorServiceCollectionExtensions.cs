@@ -1,10 +1,36 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace HostLoom.Actors.DependencyInjection;
 
 public static class ActorServiceCollectionExtensions
 {
+    /// <summary>
+    /// Adds one passive check tagged <c>ready</c> for all hosted actor registrations.
+    /// A full mailbox remains ready. Actors spawned directly are outside the check.
+    /// </summary>
+    public static IHealthChecksBuilder AddLocalActorReadiness(
+        this IHealthChecksBuilder builder,
+        string readinessName = "hostloom-actors-ready"
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(readinessName);
+        if (builder.Services.Any(service => service.ServiceType == typeof(ActorReadinessCheck)))
+            return builder;
+
+        builder.Services.AddSingleton<ActorReadinessCheck>();
+        return builder.Add(
+            new HealthCheckRegistration(
+                readinessName,
+                provider => provider.GetRequiredService<ActorReadinessCheck>(),
+                HealthStatus.Unhealthy,
+                ["ready"]
+            )
+        );
+    }
+
     /// <summary>Register one actor system for the host. Register its actors before building the host.</summary>
     public static IServiceCollection AddLocalActorSystem(
         this IServiceCollection services,
