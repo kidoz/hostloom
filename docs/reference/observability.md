@@ -21,6 +21,7 @@ configuration needs.
 | `HostLoom.Transport.RabbitMq` | `Meter` | the RabbitMQ transport |
 | `HostLoom.Transport.Kafka` | `Meter` | the Kafka transport |
 | `HostLoom.AspNetCore.WebSockets` | `ActivitySource` and `Meter` | raw WebSocket gateway |
+| `HostLoom.Actors` | `Meter` | experimental local actor system |
 | `HostLoom.DataGrid.Runtime` | `Meter` | experimental grid actor |
 | `HostLoom.DataGrid.Client` | `Meter` | experimental grid SDK |
 | `HostLoom.DataGrid.Transport` | `Meter` | experimental peer/client listeners |
@@ -348,6 +349,44 @@ envelopes are counted on `hostloom.cache.errors` with the existing failure kind 
   routes, topic routes, and optional composition-ledger-shaped decisions;
   neither resolves application services nor contacts a transport.
 
+
+## Experimental local actor instruments
+
+Each process-local `ActorSystem` owns a `HostLoom.Actors` meter until system
+shutdown completes. The kernel is opt-in and non-packable. Instruments have
+no tags, actor identifiers or message data. All names below share the prefix
+`hostloom.actors.`.
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `population` | Observable gauge | Reserved actors, including construction and cleanup |
+| `queued`, `executing` | Observable gauges | Queued user messages and active turns, respectively |
+| `full`, `stopped_sends` | Observable counters | Sends refused for lack of space or closed admission |
+| `discarded` | Observable counter | Admitted user messages discarded before their turn |
+| `late_replies` | Observable counter | Successful replies lost after caller timeout or cancellation |
+| `dead_letters` | Observable counter | Sum of `stopped_sends`, `discarded` and `late_replies` |
+| `ask_timeouts` | Observable counter | Expired ask deadlines |
+| `faults` | Observable counter | Failed turns, regardless of recovery policy |
+| `queue_delay`, `turn_duration` | Histograms (s) | Time from admission to turn start and elapsed turn time for user messages |
+
+### Restart counters
+
+Public spawn and hosting stop on fault. The internal supervision trial
+records five additional observable counters.
+
+| Name | Increments when |
+| --- | --- |
+| `restart_attempts` | A mailbox begins retiring its handler for replacement, before cleanup or backoff |
+| `restart_successes` | The replacement finishes initialization, even if it still has to wait for siblings |
+| `restart_failures` | Recovery throws during retirement, delay, construction or initialization |
+| `restart_stops` | Closure prevents construction, including during backoff, or shutdown cancels initialization |
+| `restart_budget_exhausted` | A fault finds no remaining restart allowance and the mailbox closes without beginning an attempt |
+
+One failed turn can trigger several sibling replacements. Overlapping
+requests for the same retiring handler count once. When all attempts have
+settled, attempts equal successes plus failures plus stops. Budget refusals
+are separate. Each instrument is sampled independently, so a live scrape
+can span a transition.
 
 ## Experimental native grid instruments
 

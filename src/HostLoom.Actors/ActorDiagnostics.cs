@@ -26,6 +26,11 @@ internal sealed class ActorDiagnostics : IDisposable
         _discarded,
         _lateReplies,
         _faults,
+        _restartAttempts,
+        _restartSuccesses,
+        _restartFailures,
+        _restartStops,
+        _restartBudgetExhausted,
         _timeouts;
 
     internal ActorDiagnostics()
@@ -60,6 +65,26 @@ internal sealed class ActorDiagnostics : IDisposable
                 + Volatile.Read(ref _lateReplies)
         );
         _meter.CreateObservableCounter("hostloom.actors.faults", () => Volatile.Read(ref _faults));
+        _meter.CreateObservableCounter(
+            "hostloom.actors.restart_attempts",
+            () => Volatile.Read(ref _restartAttempts)
+        );
+        _meter.CreateObservableCounter(
+            "hostloom.actors.restart_successes",
+            () => Volatile.Read(ref _restartSuccesses)
+        );
+        _meter.CreateObservableCounter(
+            "hostloom.actors.restart_failures",
+            () => Volatile.Read(ref _restartFailures)
+        );
+        _meter.CreateObservableCounter(
+            "hostloom.actors.restart_stops",
+            () => Volatile.Read(ref _restartStops)
+        );
+        _meter.CreateObservableCounter(
+            "hostloom.actors.restart_budget_exhausted",
+            () => Volatile.Read(ref _restartBudgetExhausted)
+        );
         _meter.CreateObservableCounter(
             "hostloom.actors.ask_timeouts",
             () => Volatile.Read(ref _timeouts)
@@ -122,6 +147,16 @@ internal sealed class ActorDiagnostics : IDisposable
     internal void Stopped() => Interlocked.Increment(ref _stopped);
 
     internal void Fault() => Interlocked.Increment(ref _faults);
+
+    internal void RestartAttempt() => Interlocked.Increment(ref _restartAttempts);
+
+    internal void RestartSucceeded() => Interlocked.Increment(ref _restartSuccesses);
+
+    internal void RestartFailed() => Interlocked.Increment(ref _restartFailures);
+
+    internal void RestartStopped() => Interlocked.Increment(ref _restartStops);
+
+    internal void RestartBudgetExhausted() => Interlocked.Increment(ref _restartBudgetExhausted);
 
     internal void Timeout() => Interlocked.Increment(ref _timeouts);
 

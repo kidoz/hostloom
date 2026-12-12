@@ -383,6 +383,7 @@ internal sealed class ActorCell<TMessage, TReply>
             }
             if (!restart.TryReserve(_clock))
             {
+                _diagnostics.RestartBudgetExhausted();
                 Close();
                 _onRestartLimit?.Invoke(fault);
                 return null;
@@ -394,7 +395,9 @@ internal sealed class ActorCell<TMessage, TReply>
 
     private CancellationTokenSource ReplaceStoppingToken()
     {
+        // Own faults and sibling requests converge here once per retiring handler.
         _restarting = true;
+        _diagnostics.RestartAttempt();
         var previous = _stopping;
         _stopping = new();
         return previous;
@@ -563,8 +566,8 @@ internal sealed class ActorCell<TMessage, TReply>
                     disposeAtExit = false;
                     await DisposeActorAsync(actor).ConfigureAwait(false);
                 }
-                // This check commits the replacement attempt. Close before it vetoes
-                // restart; a later close drains through the already committed attempt.
+                // A close before this check vetoes construction. A later close
+                // drains through the committed replacement.
                 var delay = failed.OwnFault ? restart!.GetDelay() : TimeSpan.Zero;
                 if (!await WaitToRestartAsync(delay).ConfigureAwait(false))
                     break;
@@ -583,13 +586,20 @@ internal sealed class ActorCell<TMessage, TReply>
                 lock (_gate)
                 {
                     _restarting = false;
+                    _diagnostics.RestartSucceeded();
                     ready = _sibling?.ReplacementReady() ?? Task.CompletedTask;
                 }
                 await ready.ConfigureAwait(false);
             }
+            // Only a stop before construction or cancelled initialization can
+            // leave the loop normally with a replacement still pending.
+            if (_restarting)
+                _diagnostics.RestartStopped();
         }
         catch (Exception error)
         {
+            if (_restarting)
+                _diagnostics.RestartFailed();
             failure = Combine(failure, error);
         }
 
