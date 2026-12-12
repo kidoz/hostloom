@@ -7,13 +7,15 @@ using HostLoom.Actors;
 namespace HostLoom.Benchmarks;
 
 /// <summary>A burst workload with individual queue-delay observations. Each trial drains every admitted command.</summary>
-internal static class ActorCatalogComparison
+internal static partial class ActorCatalogComparison
 {
     private const int Capacity = 64;
     private const int Producers = 4;
     private const int Burst = 64;
     private const int Waves = 80;
     private static readonly TimeSpan Grace = TimeSpan.FromSeconds(30);
+    private const string Columns =
+        "kind,owners,suspend,trial,offered,completed,elapsed_ms,offered_per_s,completed_per_s,rejected_pct,p50_us,p99_us,bytes_per_completed";
 
     private readonly record struct Observation(int Index, int Items, long Sent);
 
@@ -115,19 +117,27 @@ internal static class ActorCatalogComparison
         "CA1303",
         Justification = "Benchmark output is an invariant CSV format."
     )]
-    internal static async Task RunAsync()
+    private static void WriteEnvironment()
     {
         Console.WriteLine(
             FormattableString.Invariant(
                 $"# {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}, CPUs={Environment.ProcessorCount}, server_gc={System.Runtime.GCSettings.IsServerGC}"
             )
         );
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Globalization",
+        "CA1303",
+        Justification = "Benchmark output is an invariant CSV format."
+    )]
+    internal static async Task RunAsync()
+    {
+        WriteEnvironment();
         Console.WriteLine(
             "# Four producers, bursts of 64 per producer, 2 ms timer per wave, capacity 64 per owner. One 8-wave warmup per case."
         );
-        Console.WriteLine(
-            "kind,owners,suspend,trial,offered,completed,elapsed_ms,offered_per_s,completed_per_s,rejected_pct,p50_us,p99_us,bytes_per_completed"
-        );
+        Console.WriteLine(Columns);
         foreach (var owners in new[] { 1, 16 })
         foreach (var suspend in new[] { false, true })
         {
@@ -156,18 +166,28 @@ internal static class ActorCatalogComparison
         await idle.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static async Task RunTrialAsync(bool actors, int owners, bool suspend, int trial)
+    private static async Task RunTrialAsync(
+        bool actors,
+        int owners,
+        bool suspend,
+        int trial,
+        TraceMode? mode = null
+    )
     {
-        var waves = trial == 0 ? 8 : Waves;
+        var waves = trial == 0 && mode is null ? 8 : Waves;
         var offered = Producers * Burst * waves;
         var delays = new long[offered];
         var population = new Population(actors, owners, delays, suspend);
         await population.WarmOwnersAsync().ConfigureAwait(false);
+        // Warm-up messages were sent without a listener. Only workload turns can be sampled.
+        using var traces = mode is null or TraceMode.Disabled ? null : new TurnListener(mode.Value);
         var before = GC.GetTotalAllocatedBytes(precise: true);
         var started = Stopwatch.GetTimestamp();
         // Each producer has the same schedule in every trial and proceeds independently of replies.
         async Task<(int Count, long Items)> ProduceAsync(int producer)
         {
+            using var parent = mode is null ? null : new Activity("catalog producer");
+            parent?.SetIdFormat(ActivityIdFormat.W3C).Start();
             var count = 0;
             long items = 0;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(2));
@@ -212,17 +232,22 @@ internal static class ActorCatalogComparison
             || accepted == 0
         )
             throw new InvalidOperationException("Catalog totals differ from admitted work.");
+        traces?.Verify(accepted);
         if (trial == 0)
             return;
         double Micros(double fraction) =>
             (observed[(int)Math.Ceiling(accepted * fraction) - 1] - 1)
             * 1_000_000d
             / Stopwatch.Frequency;
-        Console.WriteLine(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"{(actors ? "actor" : "channel")},{owners},{suspend},{trial},{offered},{accepted},{elapsed.TotalMilliseconds:F1},{offered / elapsed.TotalSeconds:F0},{accepted / elapsed.TotalSeconds:F0},{100d * (offered - accepted) / offered:F2},{Micros(.50):F2},{Micros(.99):F2},{(double)allocated / accepted:F1}"
-            )
+        var kind = mode?.ToString() ?? (actors ? "actor" : "channel");
+        var row = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{kind},{owners},{suspend},{trial},{offered},{accepted},{elapsed.TotalMilliseconds:F1},{offered / elapsed.TotalSeconds:F0},{accepted / elapsed.TotalSeconds:F0},{100d * (offered - accepted) / offered:F2},{Micros(.50):F2},{Micros(.99):F2},{(double)allocated / accepted:F1}"
         );
+        if (mode is not null)
+            row += FormattableString.Invariant(
+                $",{offered - accepted},{allocated},{(double)allocated / offered:F1},{traces?.Samples ?? 0},{traces?.Recorded ?? 0}"
+            );
+        Console.WriteLine(row);
     }
 }

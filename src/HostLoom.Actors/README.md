@@ -267,7 +267,8 @@ The framework adds no actor names, message data or exception text. The
 turn can outlive the caller's ask deadline. Use the queue delay histogram
 to see time spent waiting for a turn.
 [Tracing reference](../../docs/reference/observability.md#local-actor-turn-spans) ·
-[Trace tests](../../tests/HostLoom.Actors.Tests/ActorTraceTests.cs)
+[Trace tests](../../tests/HostLoom.Actors.Tests/ActorTraceTests.cs) ·
+[Catalog tracing measurements](../../benchmarks/HostLoom.Benchmarks/ActorTracing.md)
 
 ## Testing mailbox behavior
 
