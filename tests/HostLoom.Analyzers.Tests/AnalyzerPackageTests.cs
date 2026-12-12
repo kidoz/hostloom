@@ -87,6 +87,8 @@ public sealed class AnalyzerPackageTests
             Assert.Contains("warning HLM0001", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0002", build.Output, StringComparison.Ordinal);
             Assert.Contains("'Completion'", build.Output, StringComparison.Ordinal);
+            Assert.Contains("warning HLM0018", build.Output, StringComparison.Ordinal);
+            Assert.Contains("'Update.Count'", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0004", build.Output, StringComparison.Ordinal);
             Assert.Contains("never assigns ImageUrl;", build.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("never assigns Name;", build.Output, StringComparison.Ordinal);
@@ -329,12 +331,19 @@ public sealed class AnalyzerPackageTests
 
         internal static class Consumer
         {
+            public static void Tell(IActorRef<Update, int> actor) => actor.TryTell(new Update());
+
             public static async Task SendAsync(
                 IRequestClient<Request, Response> client,
                 CancellationToken cancellationToken)
             {
                 await client.GetResponseAsync("requests", new Request());
             }
+        }
+
+        internal sealed class Update
+        {
+            public int Count { get; set; }
         }
         """;
 

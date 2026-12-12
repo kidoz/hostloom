@@ -8,6 +8,7 @@ are derived from release tags at publish time.
 
 ## [Unreleased]
 
+- The optional `HostLoom.Analyzers` package adds `HLM0018` for public writable members and common mutable collections in messages sent to experimental local actors.
 - The repository builds with .NET SDK 11.0.100. HostLoom packages continue to target .NET 10 and use C# 14.
 
 - `HostLoom.Conformance` packages xUnit v3 contract checks for inbox, outbox, cache, lock, rate-limit and transport providers. Experimental DataGrid and Actors assemblies carry diagnostic `HLMEXP001` and run in separate test projects.

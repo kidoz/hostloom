@@ -28,6 +28,11 @@ The optional `HostLoom.Analyzers` package reports `HLM0002` when you block on
 request shutdown and wait for cleanup. Use `await owner.Completion` to observe
 termination without requesting shutdown.
 
+`HLM0018` checks messages at `TryTell` and `AskAsync` calls for public writable
+members on classes and common mutable collections. A record can still share
+its array with the caller. Take an immutable snapshot before sending and
+review nested data and replies separately. See the [rule's limits](../HostLoom.Analyzers/README.md#hlm0018).
+
 ## Sending and receiving
 
 | Operation or result | Meaning |

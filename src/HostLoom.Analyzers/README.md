@@ -170,6 +170,29 @@ await cache.GetOrCreateAsync("catalog", token => LoadCatalogAsync(token), option
 await cache.GetOrCreateAsync("constant", _ => ValueTask.FromResult(42), options, cancellationToken);
 ```
 
+### HLM0018
+
+Send an immutable snapshot to a local actor. A sender can change a shared object while
+its message waits in the mailbox. For example, a record with an `init` property of type
+`List<string>` still shares the list. Copy the items into an `ImmutableArray<string>`
+before sending the record.
+
+The rule reports one warning on the message argument of the experimental
+`IActorRef<TMessage, TReply>.TryTell` and `AskAsync` methods. It checks the argument's
+static type before an implicit reference conversion, so sending a derived command to
+a reference typed for the base command also checks the derived members.
+
+- For classes it checks public instance setters usable after construction and writable
+  public instance fields, including inherited members. A struct's scalar fields are copied.
+- For classes and structs it also checks arrays, `List<T>`, `Dictionary<TKey, TValue>`
+  and `HashSet<T>` sent directly or exposed by a public instance field or an automatically
+  implemented public getter with visible backing storage. This includes `readonly` fields
+  and positional record properties.
+
+The check is shallow. Review nested objects, custom getters, collection interfaces,
+runtime subtypes hidden behind a base variable, and replies separately. A clean build
+does not establish deep immutability.
+
 ## Configuration
 
 All rules except the informational HLM0017 are warnings by default and use the `HLM` diagnostic

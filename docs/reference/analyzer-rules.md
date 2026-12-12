@@ -17,6 +17,7 @@ repository.
 | `HLM0007` | A cache or lock key built from a token, secret, password, or API key without `FromSensitive` |
 | `HLM0008` | A get-or-create factory that declares its cancellation token and never forwards it |
 | `HLM0017` | A generic map whose destination is a type parameter, so completeness is not checked (informational) |
+| `HLM0018` | A local actor message with publicly writable class members or common mutable collections |
 
 ## Why these rules exist
 
@@ -45,6 +46,12 @@ repository.
   that is a type parameter, so a generic map is the one place a forgotten
   assignment still ships silently; this informational rule marks such maps
   so their closed pairs get tested instead.
+- **`HLM0018`** — the experimental local actor mailbox shares references
+  with the sender. At `IActorRef.TryTell` and `AskAsync` calls, the rule checks
+  public writable class fields and setters, including inherited ones. It also
+  recognizes arrays, `List<T>`, `Dictionary<TKey, TValue>` and `HashSet<T>`
+  sent directly or stored in public fields or visible auto-properties, even
+  on structs. Check nested objects and replies separately.
 
 ## Mapping completeness boundaries
 

@@ -23,6 +23,8 @@ public static class HostLoomDiagnosticDescriptors
 
     public const string GenericMapNotCheckedDiagnosticId = "HLM0017";
 
+    public const string MutableActorMessageDiagnosticId = "HLM0018";
+
     internal static readonly DiagnosticDescriptor MissingCancellationToken = new(
         MissingCancellationTokenDiagnosticId,
         "Pass an available cancellation token to HostLoom async calls",
@@ -120,5 +122,16 @@ public static class HostLoomDiagnosticDescriptors
         isEnabledByDefault: true,
         description: "HLM0004 enumerates the settable members of a concrete destination type. A map whose destination is a type parameter has no members to enumerate until it is closed, so a forgotten assignment in it is not reported. This diagnostic makes that silence visible at the map, so the closed pairs can be covered by tests instead.",
         helpLinkUri: "https://github.com/kidoz/hostloom/tree/main/src/HostLoom.Analyzers#hlm0017"
+    );
+
+    internal static readonly DiagnosticDescriptor MutableActorMessage = new(
+        MutableActorMessageDiagnosticId,
+        "Send immutable data to local actors",
+        "Actor message passed to '{0}' exposes mutable data in {1}. Send an immutable snapshot instead.",
+        "Usage",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Local actor sends share object references with the caller. Changes after admission can affect what the actor observes.",
+        helpLinkUri: "https://github.com/kidoz/hostloom/tree/main/src/HostLoom.Analyzers#hlm0018"
     );
 }
