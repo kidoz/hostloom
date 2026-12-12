@@ -31,11 +31,13 @@ internal sealed class WaitingTell<TMessage>
         Lock gate,
         LinkedList<WaitingTell<TMessage>> queue,
         TMessage message,
+        ActorTrace? trace,
         CancellationToken token
     )
     {
         _gate = gate;
         Message = message;
+        Trace = trace;
         _token = token;
         _position = queue.AddLast(this);
         _registration = token.UnsafeRegister(
@@ -45,6 +47,7 @@ internal sealed class WaitingTell<TMessage>
     }
 
     internal TMessage Message { get; }
+    internal ActorTrace? Trace { get; }
     internal TaskCompletionSource<ActorAdmission> Completion { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 

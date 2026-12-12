@@ -10,7 +10,8 @@ internal sealed class ActorCell<TMessage, TReply>
     private readonly record struct Envelope(
         TMessage Message,
         long Admitted,
-        TaskCompletionSource<TReply>? Reply
+        TaskCompletionSource<TReply>? Reply,
+        ActorTrace? Trace
     );
 
     private readonly Channel<Envelope> _mailbox;
@@ -178,8 +179,9 @@ internal sealed class ActorCell<TMessage, TReply>
 
     public ActorAdmission TryTell(TMessage message)
     {
+        var trace = ActorTrace.Capture();
         lock (_gate)
-            return Admit(new(message, _clock.GetTimestamp(), null));
+            return Admit(new(message, _clock.GetTimestamp(), null, trace));
     }
 
     public ValueTask<ActorAdmission> TellAsync(
@@ -187,16 +189,20 @@ internal sealed class ActorCell<TMessage, TReply>
         CancellationToken cancellationToken
     )
     {
+        var trace = ActorTrace.Capture();
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_closed || _mailbox.Reader.Count < _capacity || _waiting?.Count >= _capacity)
-                return ValueTask.FromResult(Admit(new(message, _clock.GetTimestamp(), null)));
+                return ValueTask.FromResult(
+                    Admit(new(message, _clock.GetTimestamp(), null, trace))
+                );
 
             var waiter = new WaitingTell<TMessage>(
                 _gate,
                 _waiting ??= new(),
                 message,
+                trace,
                 cancellationToken
             );
             return new(waiter.Completion.Task);
@@ -212,7 +218,7 @@ internal sealed class ActorCell<TMessage, TReply>
         {
             if (!waiter.TryClaim())
                 continue;
-            waiter.Completion.SetResult(Admit(new(waiter.Message, admitted, null)));
+            waiter.Completion.SetResult(Admit(new(waiter.Message, admitted, null, waiter.Trace)));
             return;
         }
     }
@@ -226,6 +232,7 @@ internal sealed class ActorCell<TMessage, TReply>
         var start = _clock.GetTimestamp();
         ActorSystem.ValidateTimer(timeout, nameof(timeout));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        var trace = ActorTrace.Capture();
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -240,7 +247,7 @@ internal sealed class ActorCell<TMessage, TReply>
             var reply = new TaskCompletionSource<TReply>(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
-            var admission = Admit(new(message, admitted, reply));
+            var admission = Admit(new(message, admitted, reply, trace));
             if (admission != ActorAdmission.Accepted)
                 throw new ActorAdmissionException(admission);
             return WaitForReplyAsync(reply, remaining, cancellationToken);
@@ -457,9 +464,10 @@ internal sealed class ActorCell<TMessage, TReply>
             try
             {
                 var message = notification is null ? current.Message : notification();
-                var value = await actor
-                    .ReceiveAsync(message, _stopping.Token)
-                    .ConfigureAwait(false);
+                var receive = current.Trace is { } trace
+                    ? trace.ReceiveAsync(actor, message, _stopping.Token)
+                    : actor.ReceiveAsync(message, _stopping.Token);
+                var value = await receive.ConfigureAwait(false);
                 if (current.Reply is { } reply && !reply.TrySetResult(value))
                     _diagnostics.LateReply();
             }

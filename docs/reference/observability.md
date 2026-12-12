@@ -21,7 +21,7 @@ configuration needs.
 | `HostLoom.Transport.RabbitMq` | `Meter` | the RabbitMQ transport |
 | `HostLoom.Transport.Kafka` | `Meter` | the Kafka transport |
 | `HostLoom.AspNetCore.WebSockets` | `ActivitySource` and `Meter` | raw WebSocket gateway |
-| `HostLoom.Actors` | `Meter` | experimental local actor system |
+| `HostLoom.Actors` | `ActivitySource` and `Meter` | experimental local actor system |
 | `HostLoom.DataGrid.Runtime` | `Meter` | experimental grid actor |
 | `HostLoom.DataGrid.Client` | `Meter` | experimental grid SDK |
 | `HostLoom.DataGrid.Transport` | `Meter` | experimental peer/client listeners |
@@ -45,7 +45,7 @@ not yet propagate W3C trace context to a consumer process.
 
 Framework error spans report `ActivityStatusCode.Error` without copying exception messages into
 status descriptions. This covers request, event and stream handling, pipeline runs and filters,
-leader election, and node-ID leasing. Exception logging keeps its existing behavior; an application
+local actor turns, leader election, and node-ID leasing. Exception logging keeps its existing behavior; an application
 that adds its own trace tags or exception events owns their contents and export policy.
 
 Every histogram advises its bucket boundaries, so an exporter that honors advice, as the
@@ -352,10 +352,36 @@ envelopes are counted on `hostloom.cache.errors` with the existing failure kind 
 
 ## Experimental local actor instruments
 
-Each process-local `ActorSystem` owns a `HostLoom.Actors` meter until system
-shutdown completes. The kernel is opt-in and non-packable. Instruments have
-no tags, actor identifiers or message data. All names below share the prefix
-`hostloom.actors.`.
+The opt-in, non-packable actor kernel publishes a shared `ActivitySource`
+and a separate meter per process-local `ActorSystem`. Both use the name
+`HostLoom.Actors`.
+
+### Local actor turn spans
+
+Include `.AddSource("HostLoom.Actors")` in the OpenTelemetry tracing
+configuration before sending messages. The source emits a `Consumer`
+activity named `hostloom actor turn` for each sampled user message that
+enters `ReceiveAsync`. Queue time, lifecycle hooks and internal watch
+notifications are outside the span. Refused and discarded sends produce
+no turn. An ask that times out can still have a later turn.
+
+With a listener attached, the sender captures the current W3C trace ID,
+span ID, flags and trace state when the send begins. A turn with no W3C
+parent starts a new trace. A send from a sampled turn uses the current
+activity as its parent, including after an await. Waiting for capacity or
+replacing a handler preserves the queued message's original parent.
+Propagation stays within this process.
+
+The kernel adds no actor identifiers, message data, baggage, exception
+events or status descriptions. A handler fault sets `Error`. Cooperative
+shutdown cancellation leaves the status unset. Producer trace state and
+any data added by application instrumentation follow the application's
+export policy.
+
+### Local actor metrics
+
+The system disposes its meter at shutdown. Instruments have no tags, actor
+identifiers or message data. All names below share the prefix `hostloom.actors.`.
 
 | Name | Type | Meaning |
 | --- | --- | --- |

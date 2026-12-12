@@ -253,6 +253,22 @@ Timing measurements and meter disposal tolerate exceptions from listener callbac
 
 Limits bound the number of owned messages. Choose payload and state limits for the application. For a workload comparison against a private channel consumer, run `dotnet run -c Release --project benchmarks/HostLoom.Benchmarks -- --actor-catalog`. [Comparison harness](../../benchmarks/HostLoom.Benchmarks/ActorCatalogComparison.cs)
 
+### Trace local actor turns
+
+Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder
+before sending messages. Each sampled user turn creates a `hostloom actor turn`
+consumer span around `ReceiveAsync`. For example, when a request handler asks
+a catalog actor and that actor asks an inventory actor after an await, the
+trace shows the request, its catalog child and the inventory grandchild.
+
+The mailbox carries the sender's W3C trace context, including trace state.
+It leaves producer baggage and other ambient application state behind.
+The framework adds no actor names, message data or exception text. The
+turn can outlive the caller's ask deadline. Use the queue delay histogram
+to see time spent waiting for a turn.
+[Tracing reference](../../docs/reference/observability.md#local-actor-turn-spans) ·
+[Trace tests](../../tests/HostLoom.Actors.Tests/ActorTraceTests.cs)
+
 ## Testing mailbox behavior
 
 The [internal TestKit](../../tests/HostLoom.Actors.Tests/ActorTestKit.cs) lives
