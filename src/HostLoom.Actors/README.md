@@ -46,7 +46,32 @@ An internal parent–child trial reserves two positions in one local system. Whe
 
 The internal named-child trial lets a live parent own several children. Names are case-sensitive and unique per parent across message types. A name contains 1–64 ASCII letters, digits, hyphens or underscores. The system checks system closure, parent closure, duplicate name and population capacity in that order. A failed factory frees both reservations. Handler replacement keeps the name and mailbox. After terminal completion the parent can reuse the name, and the old reference stays closed. [Named-child tests](../../tests/HostLoom.Actors.Tests/ActorChildTests.cs)
 
-A named child's terminal fault is available on its handle. An open parent can continue serving other children. Once the parent closes, it joins every child still attached, including pending factories, and reports their cleanup failures before completing. Group restart policies and public lookup by name remain open.
+A named child's terminal fault is available on its handle. An open parent can continue serving other children. Once the parent closes, it joins every child still attached, including pending factories, and reports their cleanup failures before completing. Public lookup by name remains open.
+
+### Internal sibling supervision
+
+The internal trial lets an open parent choose one policy before adding children.
+Public spawn and hosting still stop on fault.
+
+| Policy | Handlers replaced after a fault |
+| --- | --- |
+| `OneForOne` | Only the failing child |
+| `AllForOne` | The failing child and every other live child of that parent |
+| `RestForOne` | The failing child and live siblings reserved after it |
+
+An initial factory still in progress is outside the selection. Reusing a name
+puts the new child last. Selected children finish active turns, dispose their
+own handlers and rebuild independently. Overlapping requests for the same
+replacement coalesce. New handlers wait for the selected siblings to finish
+rebuilding or leave before reading the next message. One blocked factory can
+therefore delay the whole group.
+
+References, bounded admission and FIFO order survive replacement. Failed turns
+are never replayed. Only a child's own faults consume its restart budget or
+trigger backoff. Exhaustion closes the parent and its children. If cleanup or
+construction fails during replacement, that child terminates, its queued asks
+receive `ActorTerminatedException` and the surviving children can continue.
+[Sibling supervision tests](../../tests/HostLoom.Actors.Tests/ActorSupervisionTests.cs)
 
 ## Generic host
 

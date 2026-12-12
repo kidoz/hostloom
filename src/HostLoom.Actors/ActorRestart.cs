@@ -5,7 +5,21 @@ internal sealed record ActorRestartOptions(
     TimeSpan Within,
     TimeSpan Backoff = default,
     TimeSpan? MaxBackoff = null
-);
+)
+{
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxRestarts, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(Within, TimeSpan.Zero);
+        ActorSystem.ValidateTimer(Backoff, nameof(Backoff));
+        if (MaxBackoff is { } maximum)
+        {
+            ActorSystem.ValidateTimer(maximum, nameof(MaxBackoff));
+            ArgumentOutOfRangeException.ThrowIfLessThan(Backoff, TimeSpan.FromMilliseconds(1));
+            ArgumentOutOfRangeException.ThrowIfLessThan(maximum, Backoff, nameof(MaxBackoff));
+        }
+    }
+}
 
 // Each supervised cell owns its history across handler replacements.
 internal sealed class ActorRestart<TMessage, TReply>
@@ -25,28 +39,13 @@ internal sealed class ActorRestart<TMessage, TReply>
         Random? random = null
     )
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxRestarts, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Within, TimeSpan.Zero);
-        ActorSystem.ValidateTimer(options.Backoff, nameof(options.Backoff));
+        options.Validate();
         _maxRestarts = options.MaxRestarts;
         _within = options.Within;
         CreateAsync = createAsync;
         _initialBackoff = options.Backoff;
         _random = random ?? Random.Shared;
-        if (options.MaxBackoff is { } maximum)
-        {
-            ActorSystem.ValidateTimer(maximum, nameof(options.MaxBackoff));
-            ArgumentOutOfRangeException.ThrowIfLessThan(
-                options.Backoff,
-                TimeSpan.FromMilliseconds(1)
-            );
-            ArgumentOutOfRangeException.ThrowIfLessThan(
-                maximum,
-                options.Backoff,
-                nameof(options.MaxBackoff)
-            );
-            _maxMilliseconds = maximum.Ticks / TimeSpan.TicksPerMillisecond;
-        }
+        _maxMilliseconds = options.MaxBackoff?.Ticks / TimeSpan.TicksPerMillisecond;
     }
 
     internal Func<ValueTask<IActor<TMessage, TReply>>> CreateAsync { get; }

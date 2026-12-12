@@ -68,6 +68,9 @@ public sealed class ActorHandle<TMessage, TReply>
 
     internal ActorFaultException? ChildEscalation => _cell.ChildEscalation;
 
+    internal void SuperviseChildren(ActorSupervisionScope scope, ActorRestartOptions options) =>
+        _cell.SuperviseChildren(scope, options);
+
     public Task StopAsync(CancellationToken cancellationToken = default)
     {
         _cell.Close();

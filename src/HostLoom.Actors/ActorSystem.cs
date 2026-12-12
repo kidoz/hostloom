@@ -206,8 +206,8 @@ public sealed class ActorSystem : IAsyncDisposable
                 "Expected a single child name of 1–64 ASCII letters, digits, hyphens or underscores.",
                 nameof(name)
             );
-        var restart = options is null ? null : new ActorRestart<TMessage, TReply>(options, create);
         var parent = owner.Cell;
+        ActorRestart<TMessage, TReply>? restart;
         ActorCell<TMessage, TReply> cell;
         lock (_gate)
         {
@@ -223,7 +223,26 @@ public sealed class ActorSystem : IAsyncDisposable
                     throw new ChildSpawnException(ChildSpawnRefusal.DuplicateName);
                 if (_actors.Count >= _maxActors)
                     throw new ChildSpawnException(ChildSpawnRefusal.Capacity);
-                cell = Reserve<TMessage, TReply>(releaseChild: ReleaseChild);
+                var supervision = parent.Supervision;
+                if (supervision is not null && options is not null)
+                    throw new InvalidOperationException(
+                        "The parent already supplies restart options."
+                    );
+                options ??= supervision?.Options;
+                restart = options is null
+                    ? null
+                    : new ActorRestart<TMessage, TReply>(options, create);
+                if (supervision is null)
+                    cell = Reserve<TMessage, TReply>(releaseChild: ReleaseChild);
+                else
+                {
+                    cell = Reserve<TMessage, TReply>(
+                        parent.Gate,
+                        parent.StopForChildEscalation,
+                        ReleaseChild
+                    );
+                    cell.Join(supervision);
+                }
                 parent.Children.Add(name, cell);
             }
         }

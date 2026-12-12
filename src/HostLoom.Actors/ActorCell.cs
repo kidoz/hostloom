@@ -14,6 +14,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     private readonly Lock _gate;
     private Action<ActorFaultException>? _onRestartLimit;
     private Dictionary<string, IActorCell>? _children;
+    private ActorSupervision.Member? _sibling;
     private ActorFaultException? _childEscalation;
     private readonly TimeProvider _clock;
     private readonly ActorDiagnostics _diagnostics;
@@ -60,6 +61,25 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
     // membership so the runner can join every remaining child outside the lock.
     internal Lock Gate => _gate;
     internal Dictionary<string, IActorCell> Children => _children ??= new(StringComparer.Ordinal);
+    internal ActorSupervision? Supervision { get; private set; }
+
+    internal void SuperviseChildren(ActorSupervisionScope scope, ActorRestartOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (!Enum.IsDefined(scope))
+            throw new ArgumentOutOfRangeException(nameof(scope));
+        options.Validate();
+        lock (_gate)
+        {
+            if (_closed || Supervision is not null || _children is { Count: > 0 })
+                throw new InvalidOperationException(
+                    "Set supervision once on an open parent without children."
+                );
+            Supervision = new(scope, options);
+        }
+    }
+
+    internal void Join(ActorSupervision supervision) => _sibling = supervision.Reserve();
 
     internal ActorFaultException? ChildEscalation
     {
@@ -70,7 +90,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         }
     }
 
-    // Called with the pair's shared admission lock held. The child's completion
+    // Called with the family's shared admission lock held. The child's completion
     // carries the original fault and any subsequent cleanup errors to its owner.
     internal void StopForChildEscalation(ActorFaultException fault)
     {
@@ -90,6 +110,8 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
 
     internal void Start(IActor<TMessage, TReply> actor, ActorRestart<TMessage, TReply>? restart)
     {
+        if (_sibling is not null)
+            _sibling.Published = true;
         // The actor must not inherit a spawning request's AsyncLocal state.
         ThreadPool.UnsafeQueueUserWorkItem(
             static state =>
@@ -169,6 +191,7 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             return ActorAdmission.Full;
         }
         _diagnostics.Enqueue();
+        _sibling?.Wake();
         return ActorAdmission.Accepted;
     }
 
@@ -179,12 +202,19 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
             if (_closed)
                 return;
             _closed = true;
+            LeaveSupervision();
             if (_children is not null)
                 foreach (var child in _children.Values)
                     child.Close();
             _admissionClosed?.TrySetResult();
             _mailbox.Writer.TryComplete();
         }
+    }
+
+    private void LeaveSupervision()
+    {
+        _sibling?.Leave();
+        _sibling = null;
     }
 
     public void Abort()
@@ -236,23 +266,45 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                 _onRestartLimit?.Invoke(fault);
                 return null;
             }
-            var previous = _stopping;
-            _stopping = new();
-            return previous;
+            _sibling?.Fault();
+            return ReplaceStoppingToken();
+        }
+    }
+
+    private CancellationTokenSource ReplaceStoppingToken()
+    {
+        var previous = _stopping;
+        _stopping = new();
+        return previous;
+    }
+
+    private ValueTask<bool> WaitForTurnAsync()
+    {
+        if (_sibling is not { } sibling)
+            return _mailbox.Reader.WaitToReadAsync();
+        lock (_gate)
+        {
+            if (_closed)
+                return _mailbox.Reader.WaitToReadAsync();
+            if (sibling.Pending || _mailbox.Reader.TryPeek(out _))
+                return ValueTask.FromResult(true);
+            return sibling.WaitForWork();
         }
     }
 
     private async Task<(
-        ActorFaultException Fault,
+        ActorFaultException? Fault,
         CancellationTokenSource PreviousStopping
     )?> RunMailboxAsync(IActor<TMessage, TReply> actor, ActorRestart<TMessage, TReply>? restart)
     {
         var batch = 0;
-        while (await _mailbox.Reader.WaitToReadAsync().ConfigureAwait(false))
+        while (await WaitForTurnAsync().ConfigureAwait(false))
         {
             Envelope current;
             lock (_gate)
             {
+                if (_sibling is { Pending: true })
+                    return (null, ReplaceStoppingToken());
                 if (!_mailbox.Reader.TryRead(out current))
                     continue;
                 _diagnostics.BeginTurn();
@@ -337,13 +389,18 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
                     await DisposeActorAsync(actor).ConfigureAwait(false);
                 // This check commits the replacement attempt. Close before it vetoes
                 // restart; a later close drains through the already committed attempt.
-                if (!await WaitToRestartAsync(restart!.GetDelay()).ConfigureAwait(false))
+                var delay = failed.Fault is null ? TimeSpan.Zero : restart!.GetDelay();
+                if (!await WaitToRestartAsync(delay).ConfigureAwait(false))
                     break;
                 actor =
-                    await restart.CreateAsync().ConfigureAwait(false)
+                    await restart!.CreateAsync().ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The actor factory returned null.");
                 disposeAtExit = true;
                 failure = null;
+                Task ready;
+                lock (_gate)
+                    ready = _sibling?.ReplacementReady() ?? Task.CompletedTask;
+                await ready.ConfigureAwait(false);
             }
         }
         catch (Exception error)
@@ -412,6 +469,8 @@ internal sealed class ActorCell<TMessage, TReply> : IActorCell, IActorRef<TMessa
         {
             _finishing = true;
             _children = null;
+            LeaveSupervision();
+            Supervision = null;
             _onRestartLimit = null;
             _stopping.Dispose();
         }
