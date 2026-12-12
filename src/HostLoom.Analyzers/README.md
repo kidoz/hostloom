@@ -209,7 +209,28 @@ delegates such as `Action`. A conversion warns even if the delegate is invoked l
 
 The check uses the async information available to the compiler. It skips direct event
 subscriptions and removals, and does not trace delegate values, inspect nested function
-bodies or follow calls into other methods. Review discarded tasks separately.
+bodies or follow calls into other methods. HLM0020 covers discarded tasks.
+
+### HLM0020
+
+The local actor mailbox waits for the result of `ReceiveAsync`. If a handler starts
+an update with `_ = UpdateAsync()`, the next message can read the previous value
+while the update is suspended. Use `await UpdateAsync()` or return the work as
+part of the handler's result. When delegating independent work, copy the data
+it needs before scheduling the callback.
+
+The rule checks bare calls and explicit `_ =` discards of `Task`, `Task<T>`,
+`ValueTask` and `ValueTask<T>` in the experimental actor handler. It covers
+calls on the actor itself, local functions that directly reference the actor
+and `Task.Run` with an inline callback or method group that captures the actor.
+It follows a direct `AsTask()` conversion. C# can also report CS4014 for a
+bare call. An explicit discard silences CS4014 while the actor risk remains.
+
+The warning identifies access to the actor, even if the operation only reads
+state or completes synchronously. The rule does not follow aliases, stored
+delegates, arbitrary wrappers or tasks saved in variables. It leaves awaited,
+returned and joined work alone. Review those paths for correct ordering and
+error handling.
 
 ## Configuration
 

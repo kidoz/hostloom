@@ -91,6 +91,13 @@ public sealed class AnalyzerPackageTests
             Assert.Contains("'Update.Count'", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0019", build.Output, StringComparison.Ordinal);
             Assert.Contains("async void operation", build.Output, StringComparison.Ordinal);
+            Assert.Contains("warning HLM0020", build.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("warning CS4014", build.Output, StringComparison.Ordinal);
+            Assert.Contains(
+                "Discarded work from 'UpdateAsync'",
+                build.Output,
+                StringComparison.Ordinal
+            );
             Assert.Contains("warning HLM0004", build.Output, StringComparison.Ordinal);
             Assert.Contains("never assigns ImageUrl;", build.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("never assigns Name;", build.Output, StringComparison.Ordinal);
@@ -299,13 +306,22 @@ public sealed class AnalyzerPackageTests
 
         internal sealed class Echo : IActor<int, int>
         {
+            private int _last;
+
             public ValueTask<int> ReceiveAsync(int message, CancellationToken stopping)
             {
                 Record(message);
+                _ = UpdateAsync(message);
                 return ValueTask.FromResult(message);
             }
 
             private async void Record(int message) => await Task.Yield();
+
+            private async ValueTask UpdateAsync(int message)
+            {
+                await Task.Yield();
+                _last = message;
+            }
         }
 
         internal sealed record Response(string Text);

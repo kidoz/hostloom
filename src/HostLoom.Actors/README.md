@@ -38,6 +38,12 @@ void-returning async callback. For example, `Action update = async () => ...`
 lets the turn finish while the update is suspended. Use `Func<Task>` and
 `await update()` so the next message sees the completed update.
 
+`HLM0020` warns when a handler discards work that can still access the actor.
+For example, `_ = UpdateAsync()` can let the next message read stale state.
+Await the update before returning. If you use `Task.Run` for independent
+work, pass an immutable snapshot and keep the callback independent of the
+actor instance. See the [discarded task checks](../HostLoom.Analyzers/README.md#hlm0020).
+
 ## Sending and receiving
 
 | Operation or result | Meaning |

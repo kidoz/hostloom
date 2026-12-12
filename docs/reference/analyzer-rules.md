@@ -19,6 +19,7 @@ repository.
 | `HLM0017` | A generic map whose destination is a type parameter, so completeness is not checked (informational) |
 | `HLM0018` | A local actor message with publicly writable class members or common mutable collections |
 | `HLM0019` | Direct `async void` calls or conversions to void-returning async callbacks in a local actor handler |
+| `HLM0020` | A discarded `Task` or `ValueTask` that can access the actor after the handler returns |
 
 ## Why these rules exist
 
@@ -57,7 +58,12 @@ repository.
   `ReceiveAsync` completes. The next message may already have read the
   actor's state. Await a task-returning helper or callback in the handler.
   The rule skips direct event subscriptions and removals. It does not
-  follow calls into other methods or analyze discarded tasks.
+  follow calls into other methods.
+- **`HLM0020`** — a discarded update can race the next turn. The rule checks
+  bare calls and explicit discards on the actor instance, local functions
+  that reference the actor and `Task.Run` callbacks that capture it. Await
+  the work or include it in the handler's result. The check cannot prove
+  that a task writes state and does not trace stored tasks or delegates.
 
 ## Mapping completeness boundaries
 

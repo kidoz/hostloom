@@ -27,6 +27,8 @@ public static class HostLoomDiagnosticDescriptors
 
     public const string ActorAsyncVoidDiagnosticId = "HLM0019";
 
+    public const string ActorDiscardedTaskDiagnosticId = "HLM0020";
+
     internal static readonly DiagnosticDescriptor MissingCancellationToken = new(
         MissingCancellationTokenDiagnosticId,
         "Pass an available cancellation token to HostLoom async calls",
@@ -146,5 +148,16 @@ public static class HostLoomDiagnosticDescriptors
         isEnabledByDefault: true,
         description: "A local actor can start the next message as soon as ReceiveAsync completes. An async void operation can resume later and change the same state.",
         helpLinkUri: "https://github.com/kidoz/hostloom/tree/main/src/HostLoom.Analyzers#hlm0019"
+    );
+
+    internal static readonly DiagnosticDescriptor ActorDiscardedTask = new(
+        ActorDiscardedTaskDiagnosticId,
+        "Keep tasks that access the actor inside its turn",
+        "Discarded work from '{0}' can access the actor after the turn ends. Await it or include it in the result of ReceiveAsync.",
+        "Usage",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Discarding a task lets ReceiveAsync finish before the work completes. A later turn can observe stale state or race the unfinished work.",
+        helpLinkUri: "https://github.com/kidoz/hostloom/tree/main/src/HostLoom.Analyzers#hlm0020"
     );
 }

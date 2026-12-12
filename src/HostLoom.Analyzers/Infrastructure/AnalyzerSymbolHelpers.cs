@@ -187,31 +187,17 @@ internal static class AnalyzerSymbolHelpers
         return false;
     }
 
-    public static bool IsAwaitable(ITypeSymbol? type)
-    {
-        if (type is not INamedTypeSymbol namedType)
-        {
-            return false;
-        }
+    public static bool IsAwaitable(ITypeSymbol? type) =>
+        IsTask(type) || IsNamedType(type, "System.Collections.Generic", "IAsyncEnumerable`1");
 
-        string metadataName = namedType.OriginalDefinition.MetadataName;
-        string? ns = namedType.ContainingNamespace?.ToDisplayString();
-        if (
-            string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal)
-            && string.Equals(metadataName, "IAsyncEnumerable`1", StringComparison.Ordinal)
-        )
-        {
-            return true;
-        }
-
-        return string.Equals(ns, "System.Threading.Tasks", StringComparison.Ordinal)
-            && (
-                string.Equals(metadataName, "Task", StringComparison.Ordinal)
-                || string.Equals(metadataName, "Task`1", StringComparison.Ordinal)
-                || string.Equals(metadataName, "ValueTask", StringComparison.Ordinal)
-                || string.Equals(metadataName, "ValueTask`1", StringComparison.Ordinal)
-            );
-    }
+    public static bool IsTask(ITypeSymbol? type) =>
+        type is INamedTypeSymbol named
+        && named.OriginalDefinition.MetadataName
+            is "Task"
+                or "Task`1"
+                or "ValueTask"
+                or "ValueTask`1"
+        && named.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks";
 
     public static bool IsHostLoomHandlerOrBehavior(ITypeSymbol? type)
     {
