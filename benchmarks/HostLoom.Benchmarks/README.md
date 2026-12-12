@@ -26,6 +26,11 @@ declined and all turns recorded. Every mode starts a W3C activity on each
 producer. The runner checks span counts against completed turns after drain.
 [Tracing measurements and raw trials](ActorTracing.md)
 
+Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-trace-storage`
+to measure send allocations and retained queue memory with shared or
+distinct producer contexts. This command forces garbage collection.
+[Full mailbox comparison and traffic results](ActorTraceStorage.md)
+
 ## Regional catalog refresh
 
 The refresh pilot compares a per-region actor with a per-region semaphore on the same asynchronous file reads. It covers overlapping callers, source failures, and reading the published version after a timeout. [Workload, results and example](CatalogRefreshPilot.md)

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using HostLoom.Actors;
 using Xunit;
 
@@ -185,6 +186,113 @@ public sealed class ActorTraceTests
                 Assert.NotEqual(three.TraceId, root.TraceId);
             }
         );
+    }
+
+    [Fact]
+    public async Task QueuedAndWaitingSendsSnapshotChangesToTheSameParent()
+    {
+        await using var kit = new ActorTestKit(1, 3, Bound);
+        var (owner, probe) = kit.SpawnProbe<int, int>(7, x => x);
+        var parents = new ConcurrentQueue<ActivityContext>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "HostLoom.Actors",
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+            {
+                parents.Enqueue(options.Parent);
+                return ActivitySamplingResult.None;
+            },
+        };
+        var expected = new List<ActivityContext>();
+        var pending = new List<Task<ActorAdmission>>();
+        Task<int> reply;
+        try
+        {
+            Assert.Equal(ActorAdmission.Accepted, owner.Ref.TryTell(0));
+            await probe.WaitForFirstEntryAsync(Token);
+            ActivitySource.AddActivityListener(listener);
+            using var producer = Producer();
+            producer.TraceStateString = "vendor=first";
+            expected.Add(producer.Context);
+            Assert.Equal(ActorAdmission.Accepted, owner.Ref.TryTell(1));
+            expected.Add(producer.Context);
+            reply = Ask(owner, 2);
+            producer.TraceStateString = "vendor=second";
+            expected.Add(producer.Context);
+            Assert.Equal(ActorAdmission.Accepted, owner.Ref.TryTell(3));
+            producer.ActivityTraceFlags = ActivityTraceFlags.None;
+            for (var i = 4; i <= 6; i++)
+            {
+                if (i == 5)
+                    producer.TraceStateString = "vendor=third";
+                expected.Add(producer.Context);
+                var wait = owner.Ref.TellAsync(i, Token).AsTask();
+                Assert.False(wait.IsCompleted);
+                pending.Add(wait);
+            }
+            producer.TraceStateString = "vendor=last";
+            Assert.Equal(
+                ActorAdmission.Full,
+                await owner.Ref.TellAsync(7, Token).AsTask().WaitAsync(Bound, Token)
+            );
+        }
+        finally
+        {
+            probe.Release();
+        }
+        Assert.Equal(2, await reply);
+        Assert.All(
+            await Task.WhenAll(pending).WaitAsync(Bound, Token),
+            result => Assert.Equal(ActorAdmission.Accepted, result)
+        );
+        await owner.StopAsync(Token).WaitAsync(Bound, Token);
+        Assert.Equal(expected, parents.ToArray());
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (
+        WeakReference Producer,
+        WeakReference Baggage,
+        Task<ActorAdmission> Waiting
+    ) QueueWithBaggage(IActorRef<int, int> sender)
+    {
+        using var producer = Producer();
+        var baggage = new string('x', 8192);
+        producer.AddBaggage("note", baggage);
+        Assert.Equal(ActorAdmission.Accepted, sender.TryTell(1));
+        var waiting = sender.TellAsync(2, Token).AsTask();
+        return (new(producer), new(baggage), waiting);
+    }
+
+    [Fact]
+    public async Task QueuedAndWaitingSendsReleaseTheProducerAndBaggageBeforeDrain()
+    {
+        await using var kit = new ActorTestKit(1, 1, Bound);
+        var (owner, probe) = kit.SpawnProbe<int, int>(3, x => x);
+        var turns = new ConcurrentQueue<Activity>();
+        using var listener = Listen(turns);
+        Task<ActorAdmission> wait;
+        try
+        {
+            Assert.Equal(ActorAdmission.Accepted, owner.Ref.TryTell(0));
+            await probe.WaitForFirstEntryAsync(Token);
+            var queued = QueueWithBaggage(owner.Ref);
+            wait = queued.Waiting;
+            Assert.False(wait.IsCompleted);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(queued.Producer.IsAlive);
+            Assert.False(queued.Baggage.IsAlive);
+        }
+        finally
+        {
+            probe.Release();
+        }
+        Assert.Equal(ActorAdmission.Accepted, await wait.WaitAsync(Bound, Token));
+        await owner.StopAsync(Token).WaitAsync(Bound, Token);
+        Assert.Equal(3, turns.Count);
+        Assert.All(turns, turn => Assert.Empty(turn.Baggage));
     }
 
     [Fact]

@@ -6,6 +6,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="HostLoom.Actors.DependencyInjection" />
     <InternalsVisibleTo Include="HostLoom.Actors.Tests" />
+    <InternalsVisibleTo Include="HostLoom.Benchmarks" />
   </ItemGroup>
   <Import Project="../Experimental.props" />
 </Project>

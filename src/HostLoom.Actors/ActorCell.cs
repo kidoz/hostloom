@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace HostLoom.Actors;
@@ -15,6 +16,7 @@ internal sealed class ActorCell<TMessage, TReply>
     );
 
     private readonly Channel<Envelope> _mailbox;
+    private ActorTrace? _tailTrace;
     private readonly Lock _gate;
     private Action<ActorFaultException>? _onRestartLimit;
     private Dictionary<string, IActorCell>? _children;
@@ -177,11 +179,18 @@ internal sealed class ActorCell<TMessage, TReply>
         ObjectDisposedException.ThrowIf(!IsAdmissionOpen, this);
     }
 
+    // Admission and dequeue share the gate, so a full mailbox cannot gain
+    // space before TryWrite. A refusal needs no heap copy of the captured parent.
+    private ActorTrace? TraceForAdmission(ActivityContext? parent) =>
+        parent is null || _closed || _mailbox.Reader.Count == _capacity
+            ? null
+            : ActorTrace.Share(parent, _tailTrace);
+
     public ActorAdmission TryTell(TMessage message)
     {
-        var trace = ActorTrace.Capture();
+        var parent = ActorTrace.CaptureParent();
         lock (_gate)
-            return Admit(new(message, _clock.GetTimestamp(), null, trace));
+            return Admit(new(message, _clock.GetTimestamp(), null, TraceForAdmission(parent)));
     }
 
     public ValueTask<ActorAdmission> TellAsync(
@@ -189,20 +198,21 @@ internal sealed class ActorCell<TMessage, TReply>
         CancellationToken cancellationToken
     )
     {
-        var trace = ActorTrace.Capture();
+        var parent = ActorTrace.CaptureParent();
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_closed || _mailbox.Reader.Count < _capacity || _waiting?.Count >= _capacity)
                 return ValueTask.FromResult(
-                    Admit(new(message, _clock.GetTimestamp(), null, trace))
+                    Admit(new(message, _clock.GetTimestamp(), null, TraceForAdmission(parent)))
                 );
 
+            var waiting = _waiting ??= new();
             var waiter = new WaitingTell<TMessage>(
                 _gate,
-                _waiting ??= new(),
+                waiting,
                 message,
-                trace,
+                ActorTrace.Share(parent, waiting.Last?.Value.Trace ?? _tailTrace),
                 cancellationToken
             );
             return new(waiter.Completion.Task);
@@ -232,7 +242,7 @@ internal sealed class ActorCell<TMessage, TReply>
         var start = _clock.GetTimestamp();
         ActorSystem.ValidateTimer(timeout, nameof(timeout));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
-        var trace = ActorTrace.Capture();
+        var parent = ActorTrace.CaptureParent();
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -247,7 +257,7 @@ internal sealed class ActorCell<TMessage, TReply>
             var reply = new TaskCompletionSource<TReply>(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
-            var admission = Admit(new(message, admitted, reply, trace));
+            var admission = Admit(new(message, admitted, reply, TraceForAdmission(parent)));
             if (admission != ActorAdmission.Accepted)
                 throw new ActorAdmissionException(admission);
             return WaitForReplyAsync(reply, remaining, cancellationToken);
@@ -299,6 +309,7 @@ internal sealed class ActorCell<TMessage, TReply>
             _diagnostics.Full();
             return ActorAdmission.Full;
         }
+        _tailTrace = envelope.Trace;
         _diagnostics.Enqueue();
         Wake();
         return ActorAdmission.Accepted;
@@ -359,6 +370,7 @@ internal sealed class ActorCell<TMessage, TReply>
 
     private void DiscardQueued()
     {
+        _tailTrace = null;
         _watches = null;
         while (_mailbox.Reader.TryRead(out var pending))
         {
@@ -437,6 +449,7 @@ internal sealed class ActorCell<TMessage, TReply>
                 notification = _watches?.Take();
                 if (notification is null && !_mailbox.Reader.TryRead(out current))
                 {
+                    _tailTrace = null;
                     if (_closed)
                         return null;
                     var idle = new TaskCompletionSource(

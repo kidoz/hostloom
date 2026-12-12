@@ -16,6 +16,11 @@ internal static class Program
             await ActorCatalogComparison.RunTracingAsync().ConfigureAwait(false);
             return;
         }
+        if (args is ["--actor-trace-storage"])
+        {
+            await ActorTraceStorage.RunAsync().ConfigureAwait(false);
+            return;
+        }
         if (args is ["--actor-inbox"])
         {
             await ActorInboxPilot.RunAsync().ConfigureAwait(false);

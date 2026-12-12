@@ -13,13 +13,23 @@ internal sealed class ActorTrace
 
     private ActorTrace(ActivityContext parent) => _parent = parent;
 
-    internal static ActorTrace? Capture()
+    // Null skips tracing. An enabled send without a W3C parent starts a root.
+    internal static ActivityContext? CaptureParent()
     {
         if (!Source.HasListeners())
             return null;
         return Activity.Current is { IdFormat: ActivityIdFormat.W3C } producer
-            ? new(producer.Context)
-            : Root;
+            ? producer.Context
+            : default(ActivityContext);
+    }
+
+    internal static ActorTrace? Share(ActivityContext? parent, ActorTrace? previous)
+    {
+        if (parent is not { } context)
+            return null;
+        if (context == default)
+            return Root;
+        return previous is not null && previous._parent == context ? previous : new(context);
     }
 
     // Isolate Activity.Current changes from the mailbox loop, including when

@@ -1,5 +1,8 @@
 # Local actor tracing overhead
 
+For the subsequent change to producer context storage, see the
+[snapshot sharing comparison](ActorTraceStorage.md).
+
 With 16 catalog owners and yielding handlers, reusing the tracing state
 machine reduced median managed bytes per completion by 44.7% when sampling
 declined the turn and 23.0% when recording it. All offers completed in
