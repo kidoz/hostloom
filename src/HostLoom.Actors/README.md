@@ -33,6 +33,11 @@ members on classes and common mutable collections. A record can still share
 its array with the caller. Take an immutable snapshot before sending and
 review nested data and replies separately. See the [rule's limits](../HostLoom.Analyzers/README.md#hlm0018).
 
+`HLM0019` warns when `ReceiveAsync` calls an `async void` helper or creates a
+void-returning async callback. For example, `Action update = async () => ...`
+lets the turn finish while the update is suspended. Use `Func<Task>` and
+`await update()` so the next message sees the completed update.
+
 ## Sending and receiving
 
 | Operation or result | Meaning |

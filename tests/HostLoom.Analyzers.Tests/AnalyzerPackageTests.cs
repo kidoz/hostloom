@@ -89,6 +89,8 @@ public sealed class AnalyzerPackageTests
             Assert.Contains("'Completion'", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0018", build.Output, StringComparison.Ordinal);
             Assert.Contains("'Update.Count'", build.Output, StringComparison.Ordinal);
+            Assert.Contains("warning HLM0019", build.Output, StringComparison.Ordinal);
+            Assert.Contains("async void operation", build.Output, StringComparison.Ordinal);
             Assert.Contains("warning HLM0004", build.Output, StringComparison.Ordinal);
             Assert.Contains("never assigns ImageUrl;", build.Output, StringComparison.Ordinal);
             Assert.DoesNotContain("never assigns Name;", build.Output, StringComparison.Ordinal);
@@ -297,8 +299,13 @@ public sealed class AnalyzerPackageTests
 
         internal sealed class Echo : IActor<int, int>
         {
-            public ValueTask<int> ReceiveAsync(int message, CancellationToken stopping) =>
-                ValueTask.FromResult(message);
+            public ValueTask<int> ReceiveAsync(int message, CancellationToken stopping)
+            {
+                Record(message);
+                return ValueTask.FromResult(message);
+            }
+
+            private async void Record(int message) => await Task.Yield();
         }
 
         internal sealed record Response(string Text);

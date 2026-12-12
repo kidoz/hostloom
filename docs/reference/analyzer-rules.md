@@ -18,6 +18,7 @@ repository.
 | `HLM0008` | A get-or-create factory that declares its cancellation token and never forwards it |
 | `HLM0017` | A generic map whose destination is a type parameter, so completeness is not checked (informational) |
 | `HLM0018` | A local actor message with publicly writable class members or common mutable collections |
+| `HLM0019` | Direct `async void` calls or conversions to void-returning async callbacks in a local actor handler |
 
 ## Why these rules exist
 
@@ -52,6 +53,11 @@ repository.
   recognizes arrays, `List<T>`, `Dictionary<TKey, TValue>` and `HashSet<T>`
   sent directly or stored in public fields or visible auto-properties, even
   on structs. Check nested objects and replies separately.
+- **`HLM0019`** — an `async void` helper or async `Action` can resume after
+  `ReceiveAsync` completes. The next message may already have read the
+  actor's state. Await a task-returning helper or callback in the handler.
+  The rule skips direct event subscriptions and removals. It does not
+  follow calls into other methods or analyze discarded tasks.
 
 ## Mapping completeness boundaries
 

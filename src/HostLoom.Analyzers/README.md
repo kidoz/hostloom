@@ -193,6 +193,24 @@ The check is shallow. Review nested objects, custom getters, collection interfac
 runtime subtypes hidden behind a base variable, and replies separately. A clean build
 does not establish deep immutability.
 
+### HLM0019
+
+A local actor can start the next message as soon as `ReceiveAsync` completes. An
+`async void` helper can resume after that point and change state the next message
+has already read. Return a `Task` or `ValueTask` from the helper and await it in
+`ReceiveAsync`. For an asynchronous callback, use a task-returning delegate such
+as `Func<Task>` and await its result.
+
+The rule checks the body implementing the experimental
+`IActor<TMessage, TReply>.ReceiveAsync` contract, including explicit implementations
+and overrides. It reports direct calls to `async void` methods and local functions,
+and conversions of async lambdas, anonymous methods or method groups to void-returning
+delegates such as `Action`. A conversion warns even if the delegate is invoked later.
+
+The check uses the async information available to the compiler. It skips direct event
+subscriptions and removals, and does not trace delegate values, inspect nested function
+bodies or follow calls into other methods. Review discarded tasks separately.
+
 ## Configuration
 
 All rules except the informational HLM0017 are warnings by default and use the `HLM` diagnostic
