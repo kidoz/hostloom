@@ -57,6 +57,23 @@ depth, queue delay and discards. A blocked handler can delay admission
 indefinitely, so callers should bound the wait with a cancellation token.
 [Waiting send tests](../../tests/HostLoom.Actors.Tests/ActorTellTests.cs)
 
+### Internal priority stop trial
+
+The internal owner operation `StopAfterCurrentTurnAsync` closes admission
+and discards work that has yet to start. It can upgrade a graceful drain.
+Public `StopAsync` still drains by default.
+
+The active turn keeps its normal reply or fault. Queued asks receive
+`ActorTerminatedException`, queued tells are discarded, waiting sends
+return `Stopped` and pending watch notifications are dropped. The same
+policy applies to attached children. Completion waits for active turns,
+child cleanup and disposal. Cancelling a stop wait releases only that
+caller. System grace expiry can still signal a running handler.
+
+Priority controls which turn starts next. Settling the queue takes time
+proportional to the backlog, and an active handler can delay completion.
+[Priority stop tests](../../tests/HostLoom.Actors.Tests/ActorPriorityStopTests.cs)
+
 ### Internal restart and child ownership trials
 
 An internal supervision experiment lets a mailbox replace a failed handler. The executing ask receives the handler fault once. A replacement gets fresh state and processes queued messages in FIFO order through the same reference. Each mailbox counts permitted restarts in a sliding time window. An attempt expires exactly one window after the fault that triggered it. When a fault arrives with no restart available, the actor terminates. Public spawn and public hosted registrations use the stop-on-fault behavior above.
@@ -111,7 +128,7 @@ The watcher completes its active turn before adapting the notification to
 its own message type. Notifications take priority over queued user messages
 even when the user mailbox is full. A failing adapter faults the watcher
 and consumes the notification once. Graceful close cancels live watches
-and drains committed notifications. Abort or terminal watcher failure can
+and drains committed notifications. Priority stop, abort or terminal watcher failure can
 discard pending work. [Death Watch tests](../../tests/HostLoom.Actors.Tests/ActorWatchTests.cs)
 
 ### Internal lifecycle hooks

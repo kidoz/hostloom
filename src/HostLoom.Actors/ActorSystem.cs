@@ -4,7 +4,7 @@ internal interface IActorCell
 {
     Task Completion { get; }
     bool IsOwnedChild { get; }
-    void Close();
+    void Close(bool discardPending = false);
     void Abort();
 }
 

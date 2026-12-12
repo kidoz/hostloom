@@ -31,6 +31,7 @@ internal sealed class ActorCell<TMessage, TReply>
     private Task? _abortCallbacks;
     private TaskCompletionSource? _admissionClosed;
     private bool _closed;
+    private bool _priorityStop;
     private bool _finishing;
 
     internal ActorCell(
@@ -270,28 +271,38 @@ internal sealed class ActorCell<TMessage, TReply>
         return ActorAdmission.Accepted;
     }
 
-    public void Close()
+    public void Close(bool discardPending = false)
     {
         lock (_gate)
         {
-            if (_closed)
+            if (_priorityStop || (_closed && !discardPending))
                 return;
-            _closed = true;
-            while (_waiting?.First is { Value: var waiter })
+            if (!_closed)
             {
-                if (!waiter.TryClaim())
-                    continue;
-                _diagnostics.Stopped();
-                waiter.Completion.SetResult(ActorAdmission.Stopped);
+                _closed = true;
+                while (_waiting?.First is { Value: var waiter })
+                {
+                    if (!waiter.TryClaim())
+                        continue;
+                    _diagnostics.Stopped();
+                    waiter.Completion.SetResult(ActorAdmission.Stopped);
+                }
+                _watches?.Close();
+                LeaveSupervision();
+                _admissionClosed?.TrySetResult();
+                _mailbox.Writer.TryComplete();
+                Wake();
             }
-            _watches?.Close();
-            LeaveSupervision();
+            // The reader takes work under this same lock. A priority stop can
+            // upgrade an existing drain without cancelling the active turn.
+            if (discardPending)
+            {
+                _priorityStop = true;
+                DiscardQueued();
+            }
             if (_children is not null)
                 foreach (var child in _children.Values)
-                    child.Close();
-            _admissionClosed?.TrySetResult();
-            _mailbox.Writer.TryComplete();
-            Wake();
+                    child.Close(discardPending);
         }
     }
 

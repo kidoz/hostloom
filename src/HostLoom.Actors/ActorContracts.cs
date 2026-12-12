@@ -106,4 +106,11 @@ public sealed class ActorHandle<TMessage, TReply>
         _cell.Close();
         return Completion.WaitAsync(cancellationToken);
     }
+
+    // Internal trial. The caller can abandon its wait without undoing the stop.
+    internal Task StopAfterCurrentTurnAsync(CancellationToken cancellationToken = default)
+    {
+        _cell.Close(discardPending: true);
+        return Completion.WaitAsync(cancellationToken);
+    }
 }
