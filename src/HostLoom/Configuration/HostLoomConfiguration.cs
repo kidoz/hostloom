@@ -206,6 +206,11 @@ internal sealed class HostLoomConfiguration(IServiceCollection services)
             subscribers[registration.MessageType] = existing;
         }
 
+        if (existing.EventType != registration.EventType)
+            throw new InvalidOperationException(
+                $"Event contract '{registration.MessageType}' is ambiguous."
+            );
+
         if (!existing.HandlerTypes.Contains(handlerType))
         {
             existing.HandlerTypes.Add(handlerType);
