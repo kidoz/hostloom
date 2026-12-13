@@ -1,0 +1,37 @@
+{
+  "ticks_us": [
+    1000000,
+    2000000,
+    3000000,
+    4000000,
+    5000000,
+    6000000
+  ],
+  "changes": [
+    {
+      "worker": "w1",
+      "snapshot": "s1",
+      "source_us": 900000
+    },
+    {
+      "worker": "w2",
+      "snapshot": "s1",
+      "source_us": 900000
+    },
+    {
+      "worker": "w2",
+      "snapshot": "s2",
+      "source_us": 1500000
+    },
+    {
+      "worker": "w2",
+      "snapshot": "s3",
+      "source_us": 2500000
+    },
+    {
+      "worker": "w2",
+      "snapshot": "s4",
+      "source_us": 4500000
+    }
+  ]
+}

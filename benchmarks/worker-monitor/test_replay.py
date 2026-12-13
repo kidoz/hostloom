@@ -65,6 +65,64 @@ class MonitorTraceTests(unittest.TestCase):
         self.assertEqual(replay(slow, cap=2000)["monitors"], replay(fast)["monitors"])
 
 
+class HostedMonitorTests(unittest.TestCase):
+    """Cross-check the hosted service against its timer callbacks and source changes."""
+
+    @staticmethod
+    def load(name: str) -> Record:
+        path = Path(__file__).with_name(f"hosted-{name}.json")
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+    def setUp(self) -> None:
+        self.schedule = self.load("schedule")
+        self.runs = {
+            run: replay(self.load(run))["monitors"]["t1"]["polls"]
+            for run in ("scan-2ms", "scan-3250ms", "yield-3250ms")
+        }
+
+    def test_one_pending_poll_after_three_ticks_then_normal_cadence(self) -> None:
+        ticks = self.schedule["ticks_us"]
+        self.assertEqual(ticks, list(range(1_000_000, 6_000_001, 1_000_000)))
+        for run, polls in self.runs.items():
+            with self.subTest(run=run):
+                starts = [p["start_us"] for p in polls]
+                if run == "scan-2ms":
+                    self.assertEqual(starts, ticks)
+                else:
+                    end = starts[0] + polls[0]["duration_us"]
+                    self.assertEqual(end, 4_256_000)
+                    self.assertEqual(starts, [ticks[0], end, *ticks[4:]])
+                self.assertEqual(polls[-2]["observations"][1]["source_to_finish_us"], 505_000)
+                self.assertEqual(polls[-1]["observations"][1]["outcome"], "unchanged")
+
+    def test_visible_snapshots_and_freshness(self) -> None:
+        changes = {
+            c["snapshot"]: c["source_us"] for c in self.schedule["changes"] if c["worker"] == "w2"
+        }
+        self.assertEqual(list(changes), ["s1", "s2", "s3", "s4"])
+        # Snapshot, poll-to-finish and source-to-finish in milliseconds.
+        expected = {
+            "scan-2ms": [("s1", 7, 107), ("s2", 5, 505), ("s3", 5, 505), ("s4", 5, 505)],
+            "scan-3250ms": [("s1", 3255, 3355), ("s3", 5, 1761), ("s4", 5, 505)],
+            "yield-3250ms": [("s3", 3255, 1755), ("s4", 5, 505)],
+        }
+        for run, polls in self.runs.items():
+            with self.subTest(run=run):
+                sends = []
+                for poll in polls:
+                    row = poll["observations"][1]
+                    self.assertEqual(row["worker"], "w2")
+                    if row["outcome"] == "unchanged":
+                        continue
+                    self.assertEqual(row["outcome"], "sent")
+                    self.assertEqual(row["observation_to_finish_us"], 2000)
+                    finish = poll["start_us"] + row["poll_to_finish_us"]
+                    age = finish - changes[row["snapshot"]]
+                    self.assertEqual(row["source_to_finish_us"], age)
+                    sends.append((row["snapshot"], row["poll_to_finish_us"], age))
+                self.assertEqual(sends, [(s, p * 1000, a * 1000) for s, p, a in expected[run]])
+
+
 class ReplayTests(unittest.TestCase):
     def setUp(self) -> None:
         self.trace: Record = json.loads(

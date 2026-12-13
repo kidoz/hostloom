@@ -77,6 +77,7 @@ def replay_poll(poll: Record, snapshots: dict[str, str], enabled: bool, cap: int
         row: Record = {
             "position": position,
             "worker": worker,
+            "snapshot": snapshot,
             "observed_us": observed,
             "prior_send_us": recorded_send_us - saved,
             "outcome": "disabled" if changed else "unchanged",

@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "kind": "synthetic",
+  "revision": "a568f65",
+  "selection": "fixture",
+  "monitors": [
+    {
+      "tenant": "t1",
+      "interval_us": 1000000,
+      "enabled": true,
+      "initial": {},
+      "polls": [
+        {
+          "start_us": 1000000,
+          "cleanup_us": 1000,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "at_us": 2000,
+              "source_us": 900000,
+              "changed": true,
+              "send": {
+                "start_us": 2000,
+                "finish_us": 4000,
+                "outcome": "sent"
+              }
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s1",
+              "at_us": 5000,
+              "source_us": 900000,
+              "changed": true,
+              "send": {
+                "start_us": 5000,
+                "finish_us": 7000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 8000,
+          "removed": [],
+          "end_us": 8000
+        },
+        {
+          "start_us": 2000000,
+          "cleanup_us": 1000,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "at_us": 2000,
+              "source_us": 900000,
+              "changed": false
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s2",
+              "at_us": 3000,
+              "source_us": 1500000,
+              "changed": true,
+              "send": {
+                "start_us": 3000,
+                "finish_us": 5000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 6000,
+          "removed": [],
+          "end_us": 6000
+        },
+        {
+          "start_us": 3000000,
+          "cleanup_us": 1000,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "at_us": 2000,
+              "source_us": 900000,
+              "changed": false
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s3",
+              "at_us": 3000,
+              "source_us": 2500000,
+              "changed": true,
+              "send": {
+                "start_us": 3000,
+                "finish_us": 5000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 6000,
+          "removed": [],
+          "end_us": 6000
+        },
+        {
+          "start_us": 4000000,
+          "cleanup_us": 1000,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "at_us": 2000,
+              "source_us": 900000,
+              "changed": false
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s3",
+              "at_us": 3000,
+              "source_us": 2500000,
+              "changed": false
+            }
+          ],
+          "scan_end_us": 4000,
+          "removed": [],
+          "end_us": 4000
+        },
+        {
+          "start_us": 5000000,
+          "cleanup_us": 1000,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "at_us": 2000,
+              "source_us": 900000,
+              "changed": false
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s4",
+              "at_us": 3000,
+              "source_us": 4500000,
+              "changed": true,
+              "send": {
+                "start_us": 3000,
+                "finish_us": 5000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 6000,
+          "removed": [],
+          "end_us": 6000
+        },
+        {
+          "start_us": 6000000,
+          "cleanup_us": 1000,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "at_us": 2000,
+              "source_us": 900000,
+              "changed": false
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s4",
+              "at_us": 3000,
+              "source_us": 4500000,
+              "changed": false
+            }
+          ],
+          "scan_end_us": 4000,
+          "removed": [],
+          "end_us": 4000
+        }
+      ]
+    }
+  ]
+}

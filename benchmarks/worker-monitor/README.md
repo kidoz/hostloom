@@ -64,6 +64,48 @@ Only the active task count varied within a worker's snapshot. The
 recordings describe controlled server calls. They provide no evidence
 about timer overruns, live traffic or client delivery.
 
+## Hosted polling across missed intervals
+
+The next experiment ran the hosted service and its periodic timer at
+`a568f65`. The [schedule](hosted-schedule.json) records six one-second
+timer callbacks and every source change, including changes absent from
+the poll traces. With the first send held for 3.25 seconds, **three
+callbacks produced one catch-up poll**. The first poll began at 1,000 ms
+and finished at 4,256 ms. Cleanup ran once during that poll. The next
+cleanup began immediately at 4,256 ms, then at 5,000 and 6,000 ms.
+The short-send control ran cleanup at all six ticks.
+
+The second worker started at snapshot `s1` at 900 ms. It changed to
+`s2` at 1,500 ms, `s3` at 2,500 ms and `s4` at 4,500 ms. Two registry
+test doubles read the second worker at different points in the scan.
+Times below are for the notification of `s3`.
+
+| First send and registry read | Second worker snapshots sent | Poll start to finish | Source change to finish | Observation to finish |
+| --- | --- | ---: | ---: | ---: |
+| [2 ms, scan start](hosted-scan-2ms.json) | s1, s2, s3, s4 | 5 ms | 505 ms | 2 ms |
+| [3,250 ms, scan start](hosted-scan-3250ms.json) | s1, s3, s4 | 5 ms | 1,761 ms | 2 ms |
+| [3,250 ms, when yielded](hosted-yield-3250ms.json) | s3, s4 | 3,255 ms | 1,755 ms | 2 ms |
+
+With the snapshot taken at scan start, the first poll finished sending `s1`
+at 4,255 ms, when it was 3,355 ms old. The catch-up poll sent `s3`
+just 6 ms later. Reading the worker when yielded let the first poll
+send `s3` directly. Both delayed runs skipped `s2` before any send
+attempt. All attempted sends succeeded.
+
+**Recovery.** In every run, the monitor finished sending `s4` at 5,005 ms, 505 ms
+after the change, and suppressed the unchanged observation at 6,000 ms.
+Track source change time and unobserved updates alongside poll duration.
+The 5 ms catch-up result alone hides most of the wait.
+
+The test driver advanced the timer queue at each second and used a
+separate clock for work between ticks. Cleanup, each registry read and
+scan completion cost 1 ms each. Sends after the first cost 2 ms. Poll
+start is entry to cleanup. No virtual time passed between scan completion
+and poll return. The two read policies illustrate how registry behavior
+affects visibility. Neither establishes the deployed registry's behavior.
+Use the recorded short run for comparison. The replay's first-send cap
+keeps poll starts and snapshots fixed, so it cannot simulate missed ticks.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run
@@ -84,6 +126,11 @@ The [tests](test_replay.py) also run in `just python-check`.
 
 To compare the two recorded monitor runs alone, run
 `uv run --locked python -B benchmarks/worker-monitor/test_replay.py MonitorTraceTests`.
+
+For the hosted traces, run
+`uv run --locked python -B benchmarks/worker-monitor/test_replay.py HostedMonitorTests`.
+Pass any of the three hosted poll files to `replay.py` for the detailed
+report. The separate schedule is input to the tests.
 
 ## Trace format v1
 
@@ -130,8 +177,9 @@ identifiers and stripping sensitive data.
 
 Each poll includes its duration, scan time excluding cleanup and recorded
 send intervals (`scan_work_us`), removals and observations. Each observation
-shows cumulative time awaiting earlier sends (`prior_send_us`). Attempted
-sends include elapsed time to finish from poll start, observation and,
+shows its snapshot token and cumulative time awaiting earlier sends
+(`prior_send_us`). Attempted sends include elapsed time to finish from
+poll start, observation and,
 when available, source change. A successful send ends at the server's
 notification completion. Client receipt remains unmeasured.
 
