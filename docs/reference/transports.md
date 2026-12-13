@@ -198,7 +198,8 @@ seconds; consumer bounds apply separately to each consumer.
 
 - **In-memory publishing** awaits local deliveries for deterministic tests, but logs
   subscriber failures without propagating them to the publisher or triggering outbox retries.
-  Caller cancellation ends its wait; accepted handler work uses the listener lifetime token.
+  The request timeout starts before dispatch, including synchronous handler work.
+  Timeout or caller cancellation ends the wait. Accepted work uses the listener lifetime token.
   Unbound requests wait for their timeout, and so does a request whose listener stops while
   its handler runs. This transport remains process-local and non-durable.
 - **RabbitMQ events** publish with no routing key and without

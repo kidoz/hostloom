@@ -455,6 +455,9 @@ public sealed class InMemoryRequestBroker
 
         try
         {
+            // Arm the caller's budget before dispatch. The listener owns accepted work,
+            // even if the caller times out or cancels while its handler is running.
+            var pending = reply.Task.WaitAsync(timeout, _clock, cancellationToken);
             // Without a listener nothing ever completes the reply, so the wait below runs out
             // the whole budget on the clock, the same timeout a broker gives an unbound address.
             // A listener that has begun to stop counts as none.
@@ -463,9 +466,7 @@ public sealed class InMemoryRequestBroker
                 _ = DeliverRequestAsync(subscription, request.ToArray(), reply);
             }
 
-            return await reply
-                .Task.WaitAsync(timeout, _clock, cancellationToken)
-                .ConfigureAwait(false);
+            return await pending.ConfigureAwait(false);
         }
         catch (TimeoutException exception)
         {
@@ -491,6 +492,8 @@ public sealed class InMemoryRequestBroker
     {
         try
         {
+            // A handler may do synchronous work before yielding its first incomplete await.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             var response = await RunRequestAsync(subscription, request, reply)
                 .ConfigureAwait(false);
             if (response is null)

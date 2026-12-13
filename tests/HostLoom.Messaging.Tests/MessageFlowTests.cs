@@ -10,6 +10,51 @@ namespace HostLoom.Tests;
 public sealed class MessageFlowTests
 {
     [Fact]
+    public async Task A_synchronous_listener_cannot_hold_the_requester_past_its_timeout()
+    {
+        var clock = new HostLoom.Conformance.ManualTimeProvider();
+        var token = TestContext.Current.CancellationToken;
+        await using var broker = new InMemoryRequestBroker(logger: null, timeProvider: clock);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        await using var listener = await broker.ListenAsync(
+            "echo",
+            (RequestFrameHandler)(
+                (frame, stopping) =>
+                {
+                    started.SetResult();
+                    release.Wait(TimeSpan.FromSeconds(10), stopping);
+                    return ValueTask.FromResult(frame);
+                }
+            ),
+            token
+        );
+        var waiting = Task.Run(
+            async () =>
+                await broker.RequestAsync(
+                    "echo",
+                    "{}"u8.ToArray(),
+                    Guid.NewGuid(),
+                    TimeSpan.FromSeconds(1),
+                    token
+                ),
+            token
+        );
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Assert.ThrowsAsync<RequestTimeoutException>(async () =>
+                await waiting.WaitAsync(TimeSpan.FromSeconds(5), token)
+            );
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
     public async Task Aliased_request_echoes_the_callers_registered_response_name()
     {
         using var host = await StartAsync();
