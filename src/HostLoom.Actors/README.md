@@ -327,6 +327,11 @@ compares an empty system with up to 10,000 actors at three mailbox capacities.
 It measures idle actors after one request each. Include application state
 and queued payloads when estimating memory for your workload.
 
+The [request benchmark](../../benchmarks/HostLoom.Benchmarks/ActorAsk.md)
+compares `AskAsync` latency and managed allocations under contention.
+Read the reply percentiles alongside the refusal rate. A full mailbox can
+reject most requests while the successful ones still have a low median.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder

@@ -25,6 +25,14 @@ spawning and the first reply separately in fresh Release processes. It
 reports live managed bytes and process working set after every actor has
 answered once, then verifies shutdown. [Raw trials](ActorStartup-2026-12-13.csv)
 
+### Steady-state request latency
+
+The [ask benchmark](ActorAsk.md) compares one, eight and 32 closed-loop
+callers against one or eight actors. It reports successful reply rates,
+individual request latency percentiles, process-wide managed allocations
+and full-mailbox refusals. [Run A](ActorAsk-2026-12-13-a.csv) ·
+[Run B](ActorAsk-2026-12-13-b.csv)
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`
