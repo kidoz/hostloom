@@ -95,8 +95,8 @@ class HostedMonitorTests(unittest.TestCase):
                 self.assertEqual(polls[-2]["observations"][1]["source_to_finish_us"], 505_000)
                 self.assertEqual(polls[-1]["observations"][1]["outcome"], "unchanged")
 
-    def test_registry_heartbeats_visible_in_each_poll(self) -> None:
-        # The registry runs reuse the byte-identical short and read-on-yield traces.
+    def test_dashboard_registry_sees_latest_heartbeat_when_yielded(self) -> None:
+        # The dashboard registry runs reuse the short and read-on-yield traces.
         path = Path(__file__).with_name("hosted-heartbeats.json")
         readbacks: list[Record] = json.loads(
             path.read_text(encoding="utf-8"), object_pairs_hook=unique
@@ -123,6 +123,35 @@ class HostedMonitorTests(unittest.TestCase):
                     observed = poll["start_us"] + worker["observed_us"]
                     visible = [s for s in readbacks if s["last_heartbeat_us"] <= observed]
                     self.assertEqual(snapshot, visible[-1]["snapshot"] if visible else "s1")
+
+    def test_shared_registry_open_scan_and_fresh_reads(self) -> None:
+        # The storage-backed polls matched the scan-start traces byte for byte.
+        sources = {
+            c["snapshot"]: c["source_us"] for c in self.schedule["changes"] if c["worker"] == "w2"
+        }
+        for duration in ("2ms", "3250ms"):
+            with self.subTest(first_send=duration):
+                path = Path(__file__).with_name(f"shared-{duration}-visibility.json")
+                samples: list[Record] = json.loads(
+                    path.read_text(encoding="utf-8"), object_pairs_hook=unique
+                )
+                stale_at = []
+                polls = self.runs[f"scan-{duration}"]
+                for sample, poll in zip(samples, polls, strict=True):
+                    row = next(o for o in poll["observations"] if o["worker"] == "w2")
+                    start = poll["start_us"]
+                    observed = start + row["observed_us"]
+                    self.assertEqual(sample["poll_start_us"], start)
+                    self.assertEqual(sample["observed_us"], observed)
+                    active = sample["active_scan_heartbeat_us"]
+                    self.assertEqual(active, sources[row["snapshot"]])
+                    latest = max(t for t in sources.values() if t <= observed)
+                    self.assertEqual(sample["lookup_heartbeat_us"], latest)
+                    self.assertEqual(sample["fresh_scan_heartbeat_us"], latest)
+                    if active != latest:
+                        stale_at.append((observed, active, latest))
+                expected = [] if duration == "2ms" else [(4_253_000, 900_000, 2_500_000)]
+                self.assertEqual(stale_at, expected)
 
     def test_visible_snapshots_and_freshness(self) -> None:
         changes = {

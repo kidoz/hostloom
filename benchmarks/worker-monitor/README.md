@@ -138,6 +138,44 @@ in fresh processes reproduced the same results. These observations apply
 to two workers, a controlled clock and the in-memory registry. They give
 no ordering guarantee for concurrent enumeration or other storage providers.
 
+## Heartbeats through shared in-memory storage
+
+**The dashboard could read each new heartbeat immediately, while a scan
+already in progress still returned an older value.** At revision `a568f65`,
+two `WorkerRegistry` instances shared one `InMemoryStorageProvider` in
+one process. The writer registered and updated workers. The reader ran
+the hosted monitor's cleanup and enumeration, and verified every write
+with a direct lookup. The provider and both registries used the same
+clock for heartbeat time, retention and cleanup.
+
+The test kept the [same schedule](hosted-schedule.json). When the
+monitor reached the second worker, the test compared the open scan's
+heartbeat with a direct lookup and a new scan at the same virtual instant.
+The [2 ms control](shared-2ms-visibility.json) agreed on all six polls.
+Only the first poll of the [3,250 ms hold](shared-3250ms-visibility.json)
+showed a difference. All times below are milliseconds from the start
+of the trace.
+
+| Poll start | Worker observed | Open scan heartbeat | Direct lookup | New scan heartbeat |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 4,253 | 900 | 2,500 | 2,500 |
+| 4,256 | 4,259 | 2,500 | 2,500 | 2,500 |
+
+This provider collects the query results before yielding the first
+worker. The monitor finished sending the old `s1` at 4,255 ms, then
+finished sending `s3` at 4,261 ms in the catch-up poll. The dashboard's
+own [in-memory registry](hosted-yield-3250ms.json) went directly to
+`s3` at 4,255 ms. Both missed `s2` and returned to the same cadence for
+`s4`. Measuring only the age of `s3` (1,761 versus 1,755 ms) would hide
+the extra stale notification.
+
+The shared provider reproduced the [short](hosted-scan-2ms.json) and
+[held](hosted-scan-3250ms.json) scan-start traces byte for byte. Ten
+repeat processes also reproduced the held result with registration
+order reversed. These are controlled server-side observations for this
+provider. They do not measure network latency, client delivery or other
+storage providers.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run

@@ -1,0 +1,44 @@
+[
+  {
+    "poll_start_us": 1000000,
+    "observed_us": 1005000,
+    "active_scan_heartbeat_us": 900000,
+    "lookup_heartbeat_us": 900000,
+    "fresh_scan_heartbeat_us": 900000
+  },
+  {
+    "poll_start_us": 2000000,
+    "observed_us": 2003000,
+    "active_scan_heartbeat_us": 1500000,
+    "lookup_heartbeat_us": 1500000,
+    "fresh_scan_heartbeat_us": 1500000
+  },
+  {
+    "poll_start_us": 3000000,
+    "observed_us": 3003000,
+    "active_scan_heartbeat_us": 2500000,
+    "lookup_heartbeat_us": 2500000,
+    "fresh_scan_heartbeat_us": 2500000
+  },
+  {
+    "poll_start_us": 4000000,
+    "observed_us": 4003000,
+    "active_scan_heartbeat_us": 2500000,
+    "lookup_heartbeat_us": 2500000,
+    "fresh_scan_heartbeat_us": 2500000
+  },
+  {
+    "poll_start_us": 5000000,
+    "observed_us": 5003000,
+    "active_scan_heartbeat_us": 4500000,
+    "lookup_heartbeat_us": 4500000,
+    "fresh_scan_heartbeat_us": 4500000
+  },
+  {
+    "poll_start_us": 6000000,
+    "observed_us": 6003000,
+    "active_scan_heartbeat_us": 4500000,
+    "lookup_heartbeat_us": 4500000,
+    "fresh_scan_heartbeat_us": 4500000
+  }
+]
