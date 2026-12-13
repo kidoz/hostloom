@@ -83,15 +83,6 @@ internal static class ActorTraceStorage
         }
     }
 
-    private static long LiveBytes()
-    {
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-        GC.WaitForPendingFinalizers();
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-        var heap = GC.GetGCMemoryInfo(GCKind.FullBlocking);
-        return heap.HeapSizeBytes - heap.FragmentedBytes;
-    }
-
     private static async Task MeasureAsync(Activity[] parents, Parents mode, int trial)
     {
         var reader = new Reader();
@@ -127,7 +118,7 @@ internal static class ActorTraceStorage
                 ActivitySource.AddActivityListener(listener);
             // Only the synchronous offer runs between thread-local allocation reads.
             // Switching the ambient parent and draining the reader are outside them.
-            var empty = LiveBytes();
+            var empty = ActorBenchmarkMemory.LiveBytes();
             for (var i = 0; i < Capacity; i++)
             {
                 Activity.Current = Parent(i);
@@ -138,7 +129,7 @@ internal static class ActorTraceStorage
                     throw new InvalidOperationException("Premature refusal.");
             }
             Activity.Current = null;
-            var full = LiveBytes();
+            var full = ActorBenchmarkMemory.LiveBytes();
             fullBytes = full - empty;
             for (var i = 0; i < Capacity; i++)
             {
@@ -160,7 +151,7 @@ internal static class ActorTraceStorage
                 waiting[i] = result.AsTask();
             }
             Activity.Current = null;
-            waitingBytes = LiveBytes() - full;
+            waitingBytes = ActorBenchmarkMemory.LiveBytes() - full;
         }
         finally
         {

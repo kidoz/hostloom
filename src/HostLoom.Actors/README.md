@@ -322,6 +322,11 @@ Timing measurements and meter disposal tolerate exceptions from listener callbac
 
 Limits bound the number of owned messages. Choose payload and state limits for the application. For a workload comparison against a private channel consumer, run `dotnet run -c Release --project benchmarks/HostLoom.Benchmarks -- --actor-catalog`. [Comparison harness](../../benchmarks/HostLoom.Benchmarks/ActorCatalogComparison.cs)
 
+The [startup and idle memory benchmark](../../benchmarks/HostLoom.Benchmarks/ActorStartup.md)
+compares an empty system with up to 10,000 actors at three mailbox capacities.
+It measures idle actors after one request each. Include application state
+and queued payloads when estimating memory for your workload.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder

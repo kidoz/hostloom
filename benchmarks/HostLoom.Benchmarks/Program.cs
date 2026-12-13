@@ -6,6 +6,11 @@ internal static class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args is ["--actor-startup", ..])
+        {
+            await ActorStartup.RunAsync(args).ConfigureAwait(false);
+            return;
+        }
         if (args is ["--actor-catalog"])
         {
             await ActorCatalogComparison.RunAsync().ConfigureAwait(false);

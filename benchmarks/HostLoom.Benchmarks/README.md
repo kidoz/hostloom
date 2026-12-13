@@ -18,6 +18,13 @@ A local Apple M4 Max run on macOS arm64 with .NET 10.0.15 and workstation GC pro
 
 The runner also reports actual offered rate, p50 delay, process-wide managed allocations per completion and an approximate retained-memory delta for 1,024 idle owners. Rates include the producer timers and final drain. The single-owner latency distribution covers only the admitted fraction. The 16-owner rows reached the offered rate, so their maximum throughput remains unmeasured.
 
+### Startup and idle memory
+
+The [startup benchmark](ActorStartup.md) measures system construction,
+spawning and the first reply separately in fresh Release processes. It
+reports live managed bytes and process working set after every actor has
+answered once, then verifies shutdown. [Raw trials](ActorStartup-2026-12-13.csv)
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`
