@@ -95,6 +95,35 @@ class HostedMonitorTests(unittest.TestCase):
                 self.assertEqual(polls[-2]["observations"][1]["source_to_finish_us"], 505_000)
                 self.assertEqual(polls[-1]["observations"][1]["outcome"], "unchanged")
 
+    def test_registry_heartbeats_visible_in_each_poll(self) -> None:
+        # The registry runs reuse the byte-identical short and read-on-yield traces.
+        path = Path(__file__).with_name("hosted-heartbeats.json")
+        readbacks: list[Record] = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique
+        )
+        changes = [
+            c for c in self.schedule["changes"] if c["worker"] == "w2" and c["snapshot"] != "s1"
+        ]
+        for state, change in zip(readbacks, changes, strict=True):
+            self.assertEqual(state["worker"], "w2")
+            self.assertEqual(state["snapshot"], change["snapshot"])
+            self.assertEqual(state["last_heartbeat_us"], change["source_us"])
+            self.assertEqual(state["active_tasks"], 1)
+            self.assertEqual(state["processed_count"], 0)
+            self.assertEqual(state["status"], "Online")
+
+        for run, expected in (
+            ("scan-2ms", ["s1", "s2", "s3", "s3", "s4", "s4"]),
+            ("yield-3250ms", ["s3", "s3", "s4", "s4"]),
+        ):
+            with self.subTest(run=run):
+                for poll, snapshot in zip(self.runs[run], expected, strict=True):
+                    worker = next(o for o in poll["observations"] if o["worker"] == "w2")
+                    self.assertEqual(worker["snapshot"], snapshot)
+                    observed = poll["start_us"] + worker["observed_us"]
+                    visible = [s for s in readbacks if s["last_heartbeat_us"] <= observed]
+                    self.assertEqual(snapshot, visible[-1]["snapshot"] if visible else "s1")
+
     def test_visible_snapshots_and_freshness(self) -> None:
         changes = {
             c["snapshot"]: c["source_us"] for c in self.schedule["changes"] if c["worker"] == "w2"

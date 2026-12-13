@@ -106,6 +106,38 @@ affects visibility. Neither establishes the deployed registry's behavior.
 Use the recorded short run for comparison. The replay's first-send cap
 keeps poll starts and snapshots fixed, so it cannot simulate missed ticks.
 
+## Heartbeats in the dashboard's in-memory registry
+
+The hosted monitor at `a568f65` also ran with the dashboard's own
+`InMemoryWorkerRegistry`. **The first poll saw the latest heartbeat when
+it reached the second worker.** Its notification finished 1,755 ms after
+the heartbeat, even though the send itself took 2 ms.
+
+The test registered two workers at 900 ms. It labeled the first worker
+actually yielded by the registry `w1` and the other `w2`. It called
+`HeartbeatAsync` on `w2` at 1,500, 2,500 and 4,500 ms. Each
+[immediate registry read](hosted-heartbeats.json) confirmed the new
+heartbeat timestamp. Status, active tasks and processed count stayed
+constant. The monitor enumerated the registry directly through a recorder
+that forwarded each worker as it arrived.
+
+| First send | Snapshots sent for w2 | Age of s3 at completion | Matching poll trace |
+| --- | --- | ---: | --- |
+| 2 ms | s1, s2, s3, s4 | 505 ms | [Short control](hosted-scan-2ms.json) |
+| 3,250 ms | s3, s4 | 1,755 ms | [Read when yielded](hosted-yield-3250ms.json) |
+
+During the hold, `s2` was present in the registry until `s3` replaced it.
+The monitor reached `w2` at 4,253 ms and finished sending `s3` at 4,255 ms.
+The [scan-start simulation](hosted-scan-3250ms.json) instead sent the
+stale `s1` at that point. With the actual registry, the catch-up poll
+suppressed the unchanged `s3`. Both runs finished sending `s4` at 5,005 ms.
+
+The normalized traces matched the linked files byte for byte, including
+when the registration order was reversed for the held run. Ten repeats
+in fresh processes reproduced the same results. These observations apply
+to two workers, a controlled clock and the in-memory registry. They give
+no ordering guarantee for concurrent enumeration or other storage providers.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run

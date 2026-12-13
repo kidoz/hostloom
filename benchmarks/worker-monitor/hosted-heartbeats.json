@@ -1,0 +1,26 @@
+[
+  {
+    "worker": "w2",
+    "snapshot": "s2",
+    "last_heartbeat_us": 1500000,
+    "active_tasks": 1,
+    "processed_count": 0,
+    "status": "Online"
+  },
+  {
+    "worker": "w2",
+    "snapshot": "s3",
+    "last_heartbeat_us": 2500000,
+    "active_tasks": 1,
+    "processed_count": 0,
+    "status": "Online"
+  },
+  {
+    "worker": "w2",
+    "snapshot": "s4",
+    "last_heartbeat_us": 4500000,
+    "active_tasks": 1,
+    "processed_count": 0,
+    "status": "Online"
+  }
+]
