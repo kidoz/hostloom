@@ -5,7 +5,40 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
+from check_recordings import normalize_reference, read_trace
 from replay import Record, replay, summarize, unique
+
+
+class RecorderTests(unittest.TestCase):
+    def test_export_preserves_failure_suppression_and_reappearance(self) -> None:
+        trace = read_trace(Path(__file__).with_name("recorded-example.json"))
+        monitor = replay(trace)["monitors"]["t1"]
+        self.assertEqual(monitor["interval_us"], 5_000_000)
+        polls = monitor["polls"]
+        self.assertEqual([p["removed"] for p in polls], [[], [], ["w2"], ["w1"]])
+        self.assertEqual(
+            [
+                (r["worker"], r["snapshot"], r["outcome"])
+                for poll in polls
+                for r in poll["observations"]
+            ],
+            [
+                ("w1", "s1", "sent"),
+                ("w1", "s2", "failed"),
+                ("w2", "s1", "sent"),
+                ("w1", "s2", "unchanged"),
+                ("w2", "s1", "sent"),
+            ],
+        )
+
+    def test_reference_aliases_follow_observations_without_inventing_source_times(self) -> None:
+        trace = read_trace(Path(__file__).with_name("hosted-yield-3250ms.json"))
+        normalize_reference(trace)
+        polls = replay(trace)["monitors"]["t1"]["polls"]
+        second = [p["observations"][1] for p in polls]
+        self.assertEqual([r["snapshot"] for r in second], ["s1", "s1", "s2", "s2"])
+        self.assertEqual(second[0]["poll_to_finish_us"], 3_255_000)
+        self.assertNotIn("source_to_finish_us", second[0])
 
 
 class MonitorTraceTests(unittest.TestCase):

@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "kind": "synthetic",
+  "revision": "a568f65",
+  "selection": "fixture",
+  "monitors": [
+    {
+      "tenant": "t1",
+      "interval_us": 5000000,
+      "enabled": true,
+      "initial": {},
+      "polls": [
+        {
+          "start_us": 5000000,
+          "cleanup_us": 0,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s1",
+              "changed": true,
+              "at_us": 1000,
+              "send": {
+                "start_us": 1000,
+                "finish_us": 3000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 3000,
+          "removed": [],
+          "end_us": 3000
+        },
+        {
+          "start_us": 10000000,
+          "cleanup_us": 0,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s2",
+              "changed": true,
+              "at_us": 1000,
+              "send": {
+                "start_us": 1000,
+                "finish_us": 3000,
+                "outcome": "failed"
+              }
+            },
+            {
+              "worker": "w2",
+              "snapshot": "s1",
+              "changed": true,
+              "at_us": 4000,
+              "send": {
+                "start_us": 4000,
+                "finish_us": 6000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 6000,
+          "removed": [],
+          "end_us": 6000
+        },
+        {
+          "start_us": 15000000,
+          "cleanup_us": 0,
+          "observations": [
+            {
+              "worker": "w1",
+              "snapshot": "s2",
+              "changed": false,
+              "at_us": 1000
+            }
+          ],
+          "scan_end_us": 1000,
+          "removed": [
+            "w2"
+          ],
+          "end_us": 1000
+        },
+        {
+          "start_us": 20000000,
+          "cleanup_us": 0,
+          "observations": [
+            {
+              "worker": "w2",
+              "snapshot": "s1",
+              "changed": true,
+              "at_us": 1000,
+              "send": {
+                "start_us": 1000,
+                "finish_us": 3000,
+                "outcome": "sent"
+              }
+            }
+          ],
+          "scan_end_us": 3000,
+          "removed": [
+            "w1"
+          ],
+          "end_us": 3000
+        }
+      ]
+    }
+  ]
+}

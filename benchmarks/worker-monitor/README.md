@@ -176,6 +176,56 @@ order reversed. These are controlled server-side observations for this
 provider. They do not measure network latency, client delivery or other
 storage providers.
 
+## Bounded poll recording
+
+The [C# recorder](WorkerPollRecorder.cs) collects the serial monitor's
+own observations and send outcomes. It is an opt-in benchmark tool.
+The [four-poll export](recorded-example.json) shows a failed send,
+suppression of the unchanged snapshot, removal and reappearance.
+
+Use one recorder per tenant and attach it before the first poll of a
+new monitor. Pass a monotonic `TimeProvider` and positive limits for
+polls and total observations. The controlled runs allowed eight polls
+and 16 observations. Choose limits for the workload being studied.
+
+1. Begin a scope at poll entry with the refresh interval and effective
+   notification setting. Record cleanup completion.
+2. Record each worker as the registry yields it. Pass the same snapshot
+   value and change decision the monitor uses. Record send start and
+   success or failure only when a notification is attempted.
+3. Mark enumeration complete, record removals and commit the scope.
+   Dispose the scope even when polling fails or is cancelled.
+4. After the monitor stops, check `CompletedPolls` and `StopReason`.
+   Call `Export` with the source revision and selection method. Use
+   `fixture` for synthetic data. Export serializes the retained polls
+   in memory. The caller chooses where to save the JSON.
+
+**Bounds and gaps.** Hitting a limit, interrupting a poll, seeing a
+duplicate worker in a scan or encountering an identifier longer than
+256 characters stops recording. A change to the poll configuration also
+ends the window. Only the complete prefix remains available. The monitor
+continues its normal work after recorder overflow. No export is available
+if the first poll was incomplete. Keep the stop reason with the results
+because a truncated window can miss the busiest poll.
+
+**Privacy and interpretation.** The recorder temporarily maps worker IDs
+and snapshot values to local tokens. It clears that mapping when recording
+stops or the window is exported. Each export uses tenant `t1`, assigns
+worker tokens in observation order and numbers distinct snapshots per
+worker. The same token in another recording can refer to a different
+worker or state. The recorder writes no raw IDs, exception messages,
+payloads or absolute times. It omits `source_us` because a change in
+worker status or task count can occur independently of the last heartbeat.
+Treat timestamps and pseudonyms as sensitive even after export.
+
+**Verification.** A disposable integration at `a568f65` ran with the
+original monitor, with the recorder unset and with it attached. The
+[comparison](check_recordings.py) checked all 11 controlled scenarios
+across the three builds. The independent traces were byte-identical.
+The exports matched after renumbering observed snapshots, excluding
+independently supplied source times and comparing removals as sets.
+These checks use simulated time and establish no CPU or memory budget.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run
@@ -184,6 +234,7 @@ From the repository root with uv and the locked Python environment, run
 bench=benchmarks/worker-monitor
 uv run --locked python -B "$bench/replay.py" "$bench/synthetic.json"
 uv run --locked python -B "$bench/replay.py" "$bench/synthetic.json" --first-send-cap-us 2000
+uv run --locked python -B "$bench/replay.py" "$bench/recorded-example.json"
 uv run --locked python -B "$bench/test_replay.py"
 ```
 
