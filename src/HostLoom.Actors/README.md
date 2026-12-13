@@ -337,6 +337,11 @@ measures `TryTell` without producer delays. Compare completed turns per
 second with full-mailbox refusals. A loop can make many attempts while
 very little work reaches the actor.
 
+The [overload and recovery benchmark](../../benchmarks/HostLoom.Benchmarks/ActorOverload.md)
+applies the same arrival schedule to one and eight producers sharing a
+single mailbox. It tracks missed sends separately from `Full` and measures
+how long previously accepted work takes to finish after the rate drops.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder

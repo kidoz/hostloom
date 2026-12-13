@@ -40,6 +40,14 @@ count and mailbox capacity. It tracks offers, admissions, refusals and
 completed turns. Completion throughput includes the final drain. Run it
 with `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tell`.
 
+### Single-mailbox overload and recovery
+
+The [fixed arrival schedule](ActorOverload.md) raises the target rate
+from 20,000 to 4,000,000 messages/s and returns to 20,000. It separates
+missed send times from full-mailbox refusals and measures queue delay,
+gaps between completions and recovery. Run it with
+`dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-overload`.
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`
