@@ -5,6 +5,7 @@
       "benchmarks/HostLoom.Benchmarks/HostLoom.Benchmarks.csproj",
       "examples/HostLoom.Examples.Actors/HostLoom.Examples.Actors.csproj",
       "examples/HostLoom.Examples.ActorsAot/HostLoom.Examples.ActorsAot.csproj",
+      "examples/HostLoom.Examples.HostedActorsAot/HostLoom.Examples.HostedActorsAot.csproj",
       "src/HostLoom.Actors.DependencyInjection/HostLoom.Actors.DependencyInjection.csproj",
       "src/HostLoom.Actors/HostLoom.Actors.csproj",
       "src/HostLoom.DataGrid.Caching/HostLoom.DataGrid.Caching.csproj",

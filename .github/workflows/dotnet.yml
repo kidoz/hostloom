@@ -65,6 +65,10 @@ jobs:
         run: |
           dotnet publish examples/HostLoom.Examples.ActorsAot -c Release -r linux-x64 --no-restore -o artifacts/aot/Actors
           artifacts/aot/Actors/HostLoom.Examples.ActorsAot
+      - name: Run hosted local actors under Native AOT
+        run: |
+          dotnet publish examples/HostLoom.Examples.HostedActorsAot -c Release -r linux-x64 --no-restore -o artifacts/aot/HostedActors
+          artifacts/aot/HostedActors/HostLoom.Examples.HostedActorsAot
 
   python:
     runs-on: ubuntu-latest

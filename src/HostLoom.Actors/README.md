@@ -181,10 +181,16 @@ Cleanup can outlast grace. [Lifecycle tests](../../tests/HostLoom.Actors.Tests/A
 
 ## Native AOT feasibility check
 
+Both examples treat trimming and Native AOT warnings as errors and exit
+with an error if a check fails. Run the commands from the repository root
+on Apple silicon with the native build tools installed. The experimental
+CI job targets `linux-x64` on Linux. Each result covers only the scenario
+and platform tested. Native AOT support for actors remains unqualified.
+
+### Kernel only
+
 The [counter example](../../examples/HostLoom.Examples.ActorsAot/Program.cs)
-references only the experimental actor kernel. It treats trimming and Native
-AOT warnings as errors. To run it on Apple silicon with the native build
-tools installed, start at the repository root.
+references only the experimental actor kernel.
 
 ```sh
 dotnet restore examples/HostLoom.Examples.ActorsAot --locked-mode
@@ -196,11 +202,25 @@ The example holds an ask across an await and queues a tell in the only
 mailbox slot. It checks that further sends report `Full` and that starting
 a graceful stop closes admission. The ask must return 3, the queued tell
 must bring the count to 7, and asynchronous cleanup must run exactly once.
-The executable exits with an error if any check fails.
 
-The experimental CI job uses `linux-x64` on Linux. A passing run covers
-this scenario on the tested platform only. Generic hosting and dependency
-injection need separate verification.
+### Generic host and dependency injection
+
+The [hosted example](../../examples/HostLoom.Examples.HostedActorsAot/Program.cs)
+resolves a typed reference before startup. The readiness check must report
+`notStarted` before startup and `ready` afterwards. Two asks add 3 and 4 to
+the same scoped counter and must return 3 and 7.
+
+```sh
+dotnet restore examples/HostLoom.Examples.HostedActorsAot --locked-mode
+dotnet publish examples/HostLoom.Examples.HostedActorsAot -c Release -r osx-arm64 --no-restore -o artifacts/aot/HostedActors
+artifacts/aot/HostedActors/HostLoom.Examples.HostedActorsAot
+```
+
+The example pauses the counter's asynchronous disposal. While cleanup is
+pending, readiness must report `stopping`, the reference must refuse sends
+and host shutdown must wait. Releasing cleanup lets shutdown finish.
+Readiness must then report `stopped`. The counter must be disposed exactly
+once, including when the host itself is disposed.
 
 ## Generic host
 
