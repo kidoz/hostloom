@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 type Record = dict[str, Any]
+SELECTIONS = ("most_observations", "most_changes", "longest_poll")
 
 
 def unique(pairs: list[tuple[str, Any]]) -> Record:
@@ -144,8 +145,7 @@ def replay(trace: Record, cap: int | None = None) -> Record:
         "Expected a source revision",
     )
     require(
-        trace["selection"]
-        in (("fixture",) if synthetic else ("most_observations", "most_changes", "longest_poll")),
+        trace["selection"] in (("fixture",) if synthetic else SELECTIONS),
         "Missing or invalid selection method",
     )
     monitors: dict[str, Record] = {}

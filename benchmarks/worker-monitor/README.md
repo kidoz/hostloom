@@ -226,6 +226,54 @@ The exports matched after renumbering observed snapshots, excluding
 independently supplied source times and comparing removals as sets.
 These checks use simulated time and establish no CPU or memory budget.
 
+## Extract a peak window
+
+Run the [extractor](extract_peak.py) from the repository root. On success
+it writes a replayable v1 trace to stdout and a JSON selection report to
+stderr. Check the exit status before using either file. On failure,
+stderr contains the error.
+
+```sh
+bench=benchmarks/worker-monitor
+out=$(mktemp -d)
+uv run --locked --quiet python -B "$bench/extract_peak.py" "$bench/recorded-example.json" \
+  --selection most_changes > "$out/window.json" 2> "$out/selection.json"
+cat "$out/selection.json"
+uv run --locked python -B "$bench/replay.py" "$out/window.json"
+```
+
+In this synthetic example, poll 2 has two changes, one failed send and
+one successful send. The window contains polls 1 through 3. The report
+uses one-based poll numbers from the input, inclusive at both ends.
+
+Choose a peak independently for each tenant with `--selection`.
+
+- `most_observations` counts all workers seen, including unchanged ones.
+- `most_changes` counts first sightings and changed snapshots, including
+  failed and disabled notifications. Removals do not count.
+- `longest_poll` uses the full duration in microseconds (`end_us`).
+
+The default follows the input selection for captures and uses
+`most_observations` for synthetic traces. Synthetic windows retain
+`selection: fixture`. The report records both the input and applied
+methods. The earliest maximum wins and `tied_peaks` counts all maxima.
+
+By default the extractor keeps one complete poll on either side. Use
+`--neighbors 0` for the peak alone or increase the count for more context.
+`missing_before` and `missing_after` count requested polls beyond the
+input boundaries. The extractor validates the full trace, preserves its
+clock and rebuilds the starting snapshot map from the last preceding
+scan, or uses the original map if the window starts at poll 1. Failed
+sends still advance snapshots. Removed workers disappear. The extractor
+checks every retained poll against the full replay before writing output.
+
+The v1 trace omits the recorder's stop reason. When available, pass
+`--stop-reason t1=poll-limit` with the actual tenant and reason, once
+per known tenant. The report sets `source_truncated` to `true` for
+`poll-limit`, `observation-limit`, `interrupted`, `invalid-worker` or
+`configuration-changed`, to `false` for `exported` and to `null` when
+unknown. Even a clean export can miss a peak outside the recorded interval.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run
@@ -243,7 +291,8 @@ to 2,000 µs, leaving shorter sends unchanged. It shifts subsequent events
 in that poll by the saved time. It preserves all other gaps, outcomes,
 snapshots and poll start times. It rejects a shift that puts an observation
 before its known source change. Captured traces always use recorded times.
-The [tests](test_replay.py) also run in `just python-check`.
+The [replay tests](test_replay.py) and [peak selection tests](test_peak.py)
+run in `just python-check`.
 
 To compare the two recorded monitor runs alone, run
 `uv run --locked python -B benchmarks/worker-monitor/test_replay.py MonitorTraceTests`.
