@@ -85,6 +85,9 @@ The [failure checks](../worker-monitor/README.md#notification-failures-and-handl
 show how a handler fault affects queued updates and subsequent admission.
 The [replacement checks](../worker-monitor/README.md#replacing-a-failed-worker)
 cover a discarded snapshot that stays current and one overtaken by a newer version.
+The [removal checks](../worker-monitor/README.md#removal-and-return-during-recovery)
+distinguish an interrupted scan from confirmed absence and verify a return
+with the same snapshot.
 
 ### Turn tracing
 

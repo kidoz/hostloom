@@ -163,6 +163,26 @@ public sealed partial class WorkerMonitorDispatchTests
             StringComparer.Ordinal
         );
 
+        internal string[] Scan(
+            long tick,
+            IEnumerable<Change> registry,
+            Func<string, Worker> resolve
+        )
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var change in registry)
+            {
+                seen.Add(change.Worker);
+                Observe(tick, change, resolve(change.Worker));
+            }
+
+            // Only a completed enumeration can establish that a previous worker is absent.
+            var removed = _admitted.Keys.Where(worker => !seen.Contains(worker)).ToArray();
+            foreach (var worker in removed)
+                _admitted.Remove(worker);
+            return removed;
+        }
+
         internal void Observe(long tick, Change change, Worker target)
         {
             Observations.Add(change);

@@ -6,19 +6,22 @@ namespace HostLoom.Tests;
 public sealed partial class WorkerMonitorDispatchTests
 {
     [Theory]
-    [InlineData(true, 2_100_000L, "s2")]
-    [InlineData(false, 2_100_000L, "s2")]
-    [InlineData(true, 2_900_000L, "s3")]
-    [InlineData(false, 2_900_000L, "s3")]
+    [InlineData(true, 2_100_000L, "s2", false)]
+    [InlineData(false, 2_100_000L, "s2", false)]
+    [InlineData(true, 2_900_000L, "s3", false)]
+    [InlineData(false, 2_900_000L, "s3", false)]
+    [InlineData(true, 2_400_000L, "s2", true)]
+    [InlineData(false, 2_400_000L, "s2", true)]
     public async Task ReplacementReadsCurrentStateEvenIfTheFailedWorkerAdmittedIt(
         bool useActors,
         long recoveryUs,
-        string expectedFirst
+        string expectedFirst,
+        bool disappears
     )
     {
         var schedule = await ReadScheduleAsync();
         var changes = schedule.Changes.Where(c => c.Worker == "w2").ToArray();
-        var expected = changes.SkipWhile(c => c.Snapshot != expectedFirst).ToArray();
+        var discarded = changes[1];
         var peerState = schedule.Changes.Single(c => c.Worker == "w1");
         await using var workers = new Workers(useActors, capacity: 2);
         var run = new Dispatch();
@@ -41,39 +44,6 @@ public sealed partial class WorkerMonitorDispatchTests
         var peerHandler = new ActorTestProbe<Change, bool>(1, Bound, peerFinished.TrySetResult);
         var peer = workers.Start(peerHandler);
 
-        void Scan(long timeUs, Worker target)
-        {
-            workers.Clock.Advance(
-                TimeSpan.FromMicroseconds(timeUs) - workers.Clock.GetElapsedTime(0)
-            );
-            run.Observe(timeUs, peerState, peer);
-            run.Observe(timeUs, changes.Last(c => c.SourceUs <= timeUs), target);
-        }
-
-        try
-        {
-            Scan(schedule.TicksUs[0], old);
-            await Task.WhenAll(
-                failed.WaitForFirstEntryAsync(Token),
-                peerHandler.WaitForFirstEntryAsync(Token)
-            );
-            Scan(schedule.TicksUs[1], old);
-            Assert.Equal(1, workers.Queued);
-            Assert.Equal(changes[1], run.Accepted.Last().Change);
-            failed.Release();
-            Assert.Same(cause, await workers.ObserveFailureAsync(old, changes[1]));
-            Assert.Equal(ActorAdmission.Stopped, old.Offer(changes[1]));
-        }
-        finally
-        {
-            failed.Release();
-            peerHandler.Release();
-        }
-        Assert.Equal(peerState, await peerFinished.Task.WaitAsync(Bound, Token));
-        Assert.Equal([changes[0]], effects);
-        Assert.Equal([changes[0]], failed.Entries);
-
-        // Only the owner replaces the failed worker, after observing its terminal fault.
         var completed = new List<Change>();
         var handler = new ActorTestProbe<Change, bool>(
             4,
@@ -85,20 +55,94 @@ public sealed partial class WorkerMonitorDispatchTests
                 return true;
             }
         );
-        var replacement = workers.Start(handler);
+        Worker? current = old;
+        Worker Resolve(string worker) =>
+            worker switch
+            {
+                "w1" => peer,
+                "w2" => current ??= workers.Start(handler),
+                _ => throw new InvalidOperationException(),
+            };
+
+        string[] Scan(long timeUs, IEnumerable<Change>? registry = null)
+        {
+            workers.Clock.Advance(
+                TimeSpan.FromMicroseconds(timeUs) - workers.Clock.GetElapsedTime(0)
+            );
+            return run.Scan(
+                timeUs,
+                registry ?? [peerState, changes.Last(c => c.SourceUs <= timeUs)],
+                Resolve
+            );
+        }
+
+        try
+        {
+            Assert.Empty(Scan(schedule.TicksUs[0]));
+            await Task.WhenAll(
+                failed.WaitForFirstEntryAsync(Token),
+                peerHandler.WaitForFirstEntryAsync(Token)
+            );
+            Assert.Empty(Scan(schedule.TicksUs[1]));
+            Assert.Equal(1, workers.Queued);
+            Assert.Equal(discarded, run.Accepted.Last().Change);
+            failed.Release();
+            Assert.Same(cause, await workers.ObserveFailureAsync(old, discarded));
+            current = null;
+            Assert.Equal(ActorAdmission.Stopped, old.Offer(discarded));
+        }
+        finally
+        {
+            failed.Release();
+            peerHandler.Release();
+        }
+        Assert.Equal(peerState, await peerFinished.Task.WaitAsync(Bound, Token));
+        Assert.Equal([changes[0]], effects);
+        Assert.Equal([changes[0]], failed.Entries);
+
+        if (disappears)
+        {
+            IEnumerable<Change> InterruptedScan()
+            {
+                yield return peerState;
+                throw new IOException();
+            }
+
+            Assert.Throws<IOException>(() => Scan(2_100_000, InterruptedScan()));
+            // The interrupted scan retained w2. Only the next full scan removes it.
+            Assert.Equal(["w2"], Scan(2_200_000, [peerState]));
+            Assert.Empty(Scan(2_300_000, [peerState]));
+            Assert.Null(current);
+            Assert.Equal([peerState, changes[0], discarded], run.Offers.Select(o => o.Change));
+            // Reuse the snapshot token with a fresh source time on return.
+            changes[1] = discarded with
+            {
+                SourceUs = recoveryUs,
+            };
+        }
+
+        var expected = changes.SkipWhile(c => c.Snapshot != expectedFirst).ToArray();
         Task drain;
         try
         {
             // The registry advances to s3 at 2,500 ms. Read it again before resuming polling.
-            Scan(recoveryUs, replacement);
+            Assert.Empty(Scan(recoveryUs));
+            Assert.NotNull(current);
+            Assert.NotSame(old, current);
             Assert.Equal(
                 new Offer(recoveryUs, expected[0], ActorAdmission.Accepted),
                 run.Offers[^1]
             );
             await handler.WaitForFirstEntryAsync(Token);
             Assert.Equal(ActorAdmission.Stopped, old.Offer(changes[^1]));
+            if (disappears)
+            {
+                var offers = run.Offers.Count;
+                Assert.Empty(Scan(2_450_000));
+                Assert.Equal(offers, run.Offers.Count);
+            }
             foreach (var tick in schedule.TicksUs.Skip(2))
-                Scan(tick, replacement);
+                Assert.Empty(Scan(tick));
 
             Assert.Empty(completed);
             Assert.Equal(expected.Length - 1, workers.Queued);
@@ -116,11 +160,11 @@ public sealed partial class WorkerMonitorDispatchTests
         Assert.Equal([changes[0], .. expected], effects);
         Assert.Equal([peerState], peerHandler.Entries);
         Assert.Equal(
-            [peerState, changes[0], changes[1], .. expected],
+            [peerState, changes[0], discarded, .. expected],
             run.Offers.Select(o => o.Change)
         );
         Assert.All(run.Offers, offer => Assert.Equal(ActorAdmission.Accepted, offer.Result));
-        Assert.True(replacement.Completion.IsCompletedSuccessfully);
+        Assert.True(current.Completion.IsCompletedSuccessfully);
         Assert.True(peer.Completion.IsCompletedSuccessfully);
         workers.AssertDrained(full: 0, stopped: 2, faults: 1, discarded: 1);
     }

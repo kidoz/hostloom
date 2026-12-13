@@ -168,7 +168,7 @@ the same handler used by the actor. A separate signal from the handler
 records completion of the simulated notification.
 
 Run the three recorded serial checks, four paired cases, two shutdown
-checks, five failure checks and four recovery checks from the repository root.
+checks, five failure checks and six recovery checks from the repository root.
 
 ```sh
 dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
@@ -295,6 +295,27 @@ updates in order. **A fresh read restores the latest state but can miss
 intermediate transitions.** The tests deliberately leave the effect of
 `s1` in place. A real owner would need independent evidence of that
 effect before deciding whether to retry it.
+
+### Removal and return during recovery
+
+The [removal cases](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.Recovery.cs)
+start with the same fault and discarded `s2`. They add registry scans
+between ticks 2 and 3. The scanner can observe workers as the registry
+yields them. It clears an absent worker's admission history only after
+the registry finishes enumerating.
+
+| Virtual time | Registry result | Effect in both dispatch paths |
+| --- | --- | --- |
+| 2,100 ms | Scan failed after yielding `w1` | Kept the history of `w2` |
+| 2,200 ms | Complete scan returned only `w1` | Removed the history of `w2` |
+| 2,300 ms | Still only `w1` | No further removal or replacement |
+| 2,400 ms | `w2` returned with `s2` and a fresh source time | Started a replacement and admitted `s2` once |
+| 2,450 ms | Both snapshots unchanged | No new offers |
+
+The failed reference stayed closed. The unchanged peer completed its
+original notification once. Shutdown waited for the replacement to
+finish `s2` and drain `s3` and `s4` in order. These tests cover a worker
+that had already terminated when the registry stopped listing it.
 
 ## Heartbeats in the dashboard's in-memory registry
 
