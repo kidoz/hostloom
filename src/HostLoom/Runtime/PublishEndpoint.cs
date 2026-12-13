@@ -5,6 +5,7 @@ namespace HostLoom;
 internal sealed class PublishEndpoint(
     IRequestBroker broker,
     IMessageSerializer serializer,
+    MessageNames names,
     IOptions<HostLoomOptions> options,
     TimeProvider? timeProvider = null
 ) : IPublishEndpoint
@@ -37,7 +38,7 @@ internal sealed class PublishEndpoint(
             ConversationId = conversationId,
             InitiatorId = initiatorId,
             Kind = MessageKind.Event,
-            MessageType = MessageTypeName.For(eventType),
+            MessageType = names.Outbound(eventType, options.Value),
             ResponseType = string.Empty,
             SentAt = _clock.GetUtcNow(),
             Body = serializer.Serialize(@event, eventType),

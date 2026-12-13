@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         {
             configuration = new HostLoomConfiguration(services);
             services.AddSingleton(configuration);
+            services.AddSingleton(configuration.Names);
             services.AddSingleton<EndpointRuntimeState>();
             services
                 .AddOptions<HostLoomOptions>()

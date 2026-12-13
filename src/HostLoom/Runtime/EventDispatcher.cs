@@ -43,7 +43,7 @@ internal sealed class EventDispatcher(
             !configuration.TryGetSubscriber(
                 topic,
                 subscription,
-                envelope.MessageType,
+                configuration.Names.Resolve(envelope.MessageType),
                 out var registration
             )
         )
@@ -58,28 +58,28 @@ internal sealed class EventDispatcher(
         activity?.SetTag("messaging.operation.type", "process");
         activity?.SetTag("messaging.destination.name", topic.Value);
         activity?.SetTag("messaging.consumer.group.name", subscription);
-        activity?.SetTag("messaging.message.type", envelope.MessageType);
+        activity?.SetTag("messaging.message.type", registration.MessageType);
         activity?.SetTag("messaging.message.id", envelope.MessageId);
         MessageFlow.Tag(activity);
 
         var tags = new TagList
         {
             { "messaging.destination.name", topic.Value },
-            { "messaging.message.type", envelope.MessageType },
+            { "messaging.message.type", registration.MessageType },
             { HostLoomDiagnostics.MessageKindTag, HostLoomDiagnostics.EventKind },
         };
 
         var message =
             serializer.Deserialize(envelope.Body, registration.EventType)
             ?? throw new MalformedEnvelopeException(
-                $"Event body for '{envelope.MessageType}' was null."
+                $"Event body for '{registration.MessageType}' was null."
             );
 
         var context = new EventReceiveContext(
             topic,
             subscription,
             envelope.MessageId,
-            envelope.MessageType,
+            registration.MessageType,
             registration.ExecutorType,
             registration.HandlerTypes,
             message,

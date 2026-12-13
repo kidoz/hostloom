@@ -5,6 +5,7 @@ namespace HostLoom;
 internal sealed class RequestClient<TRequest, TResponse>(
     IRequestBroker broker,
     IMessageSerializer serializer,
+    MessageNames names,
     IOptions<HostLoomOptions> options,
     TimeProvider? timeProvider = null
 ) : IRequestClient<TRequest, TResponse>
@@ -38,8 +39,8 @@ internal sealed class RequestClient<TRequest, TResponse>(
             ConversationId = conversationId,
             InitiatorId = initiatorId,
             Kind = MessageKind.Request,
-            MessageType = MessageTypeName.For<TRequest>(),
-            ResponseType = MessageTypeName.For<TResponse>(),
+            MessageType = names.Outbound(typeof(TRequest), options.Value),
+            ResponseType = names.Outbound(typeof(TResponse), options.Value),
             SentAt = sentAt,
             ExpiresAt = sentAt + effectiveTimeout,
             Body = serializer.Serialize(request),
@@ -83,7 +84,7 @@ internal sealed class RequestClient<TRequest, TResponse>(
 
         if (
             response.Kind is not MessageKind.Response
-            || response.MessageType != MessageTypeName.For<TResponse>()
+            || names.Resolve(response.MessageType) != MessageTypeName.For<TResponse>()
         )
         {
             throw new MalformedEnvelopeException(

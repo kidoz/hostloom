@@ -28,6 +28,8 @@ internal sealed class HostLoomConfiguration(IServiceCollection services)
     private bool _inbox;
     private bool _outbox;
 
+    public MessageNames Names { get; } = new();
+
     public IReadOnlyCollection<RequestAddress> Endpoints => _endpoints.Keys;
 
     /// <summary>Endpoints that registered at least one stream handler.</summary>

@@ -260,18 +260,22 @@ public sealed class OutboxTests
         Assert.Equal(0, clock.PendingTimers);
     }
 
-    [Fact]
-    public async Task A_published_event_reaches_its_subscribers_through_the_outbox()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_published_event_reaches_its_subscribers_through_the_outbox(bool named)
     {
         var received = new Received();
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(received);
-        builder
+        var loom = builder
             .Services.AddHostLoom()
             .UseInMemory()
             .UseInMemoryOutbox()
             .AddSubscriber<OrderPlaced, AuditHandler>("orders", "audit")
             .AddSubscriber<OrderPlaced, ShippingHandler>("orders", "shipping");
+        if (named)
+            loom.AddMessageName<OrderPlaced>("order.placed");
         using var host = builder.Build();
         await host.StartAsync(TestContext.Current.CancellationToken);
 
@@ -289,7 +293,14 @@ public sealed class OutboxTests
         Assert.Empty(store.Pending);
         var published = Assert.Single(store.Published);
         Assert.Equal("orders", published.Topic);
-        Assert.EndsWith(nameof(OrderPlaced), published.MessageType, StringComparison.Ordinal);
+        if (named)
+        {
+            Assert.Equal("order.placed", published.MessageType);
+            using var frame = System.Text.Json.JsonDocument.Parse(published.Frame);
+            Assert.Equal("order.placed", frame.RootElement.GetProperty("messageType").GetString());
+        }
+        else
+            Assert.EndsWith(nameof(OrderPlaced), published.MessageType, StringComparison.Ordinal);
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 

@@ -17,6 +17,14 @@ public sealed class HostLoomBuilder
 
     internal HostLoomConfiguration Configuration { get; }
 
+    /// <summary>Sets the outbound name of a request, response or event and accepts additional inbound aliases.
+    /// Automatic names remain readable. Configure each contract once, on both senders and receivers.</summary>
+    public HostLoomBuilder AddMessageName<T>(string name, params string[] aliases)
+    {
+        Configuration.Names.Add(typeof(T), name, aliases);
+        return this;
+    }
+
     public HostLoomBuilder AddHandler<TRequest, TResponse, THandler>(RequestAddress endpoint)
         where TRequest : class, IRequest<TResponse>
         where THandler : class, IRequestHandler<TRequest, TResponse>

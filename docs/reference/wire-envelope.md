@@ -29,22 +29,30 @@ See [transport handling of oversized frames](transports.md#oversized-frames).
 
 ## Logical type names
 
-A logical type name has the form:
+By default HostLoom uses `{AssemblyName}:{Type.FullName}`. For closed generic contracts it
+omits the version fields in assembly-qualified type arguments. Assembly names, namespaces,
+culture and public key tokens still matter. The receiver accepts both forms and looks up a
+local registration. It never loads an assembly named by a sender.
 
-```text
-{AssemblyName}:{Type.FullName}
-```
+For an identifier independent of .NET naming, call
+`AddMessageName<OrderPlaced>("orders.placed", "orders.placed.v1")` on the HostLoom builder
+on both sides. The first name is sent, including through the outbox. Additional names are
+inbound aliases. Automatic names remain readable. Register request and response types
+separately. A successful response uses the validated response name the caller requested.
+Names are case-sensitive and contain 1–256 ASCII letters, digits, dots, underscores or
+hyphens. Duplicate names and aliases fail registration. A shared name requires compatible
+serialized bodies.
 
-produced by `MessageTypeName.For<T>()`. Handler registration and response
-validation compare these exact strings, so **both sides must produce the
-same logical name** — same assembly name *and* same full type name. Two
-services that separately define an identical-looking record in differently
-named assemblies will not interoperate. The normal way to satisfy this is
-a shared contracts assembly referenced by both sides.
+### Rolling upgrades
 
-The name is an identifier, not a load instruction: HostLoom never
-dynamically loads the sender's assembly. The receiver deserializes the
-body into the type *it* registered under that logical name.
+1. Upgrade receivers first. While older receivers still consume generic messages, set
+   `HostLoomOptions.UseLegacyGenericMessageNames = true` on upgraded senders and keep their
+   contract assembly versions aligned with those receivers. Older receivers compare exact names.
+2. Once every receiver understands both forms, turn off the legacy setting. Existing outbox
+   frames can drain unchanged.
+3. To introduce a custom name, register it on receivers before senders. An explicit name takes
+   precedence over the legacy setting. Keep old custom names as aliases through the replay and
+   outbox retention windows.
 
 ## Encoding
 

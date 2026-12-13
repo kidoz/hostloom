@@ -38,6 +38,7 @@ returns a `HostLoomBuilder`:
 
 | Method | Effect and lifetimes |
 | --- | --- |
+| `AddMessageName<T>(string name, params string[] aliases)` | Names a request, response or event for sending and receiving. See [logical type names and rolling upgrades](wire-envelope.md#logical-type-names) |
 | `AddHandler<TRequest, TResponse, THandler>(RequestAddress endpoint)` | handler **scoped**; makes `IRequestClient<TRequest, TResponse>` resolvable (**transient**) |
 | `AddStreamHandler<TRequest, TItem, THandler>(RequestAddress endpoint)` | stream handler **scoped**, one scope per enumeration; makes `IStreamRequestClient<TRequest, TItem>` resolvable (**transient**) |
 | `AddStreamClient<TRequest, TItem>()` | stream client **transient**; for an application that does not host the handler |
@@ -70,6 +71,7 @@ handlers before opening any transport listener or subscription.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
+| `UseLegacyGenericMessageNames` | `false` | Send versioned generic names during [rolling upgrades](wire-envelope.md#rolling-upgrades) |
 | `RequestTimeout` | 30 seconds | How long a client waits for a reply before failing; overridable per call via `GetResponseAsync`'s `timeout` parameter. The same duration is written on the request as `ExpiresAt`. For a stream it bounds only the wait for a listener to accept, not the gaps between items |
 | `MaxFrameBytes` | 1,048,576 (1 MiB) | Positive, inclusive limit on encoded request, event, response and fault frames, checked before envelope decoding and before built-in request, event, and outbox sends perform broker or store I/O. Also used by the built-in transports, including raw frame handlers and correlated replies. Typed in-process streams have no frame |
 | `IncludeFaultDetails` | `false` | Forward every handler exception's type name and message in the fault envelope. Off, a caller sees `HandlerFault` / "The request handler failed." for everything except a `RemoteFaultException`; the full exception is logged on the handling side either way |

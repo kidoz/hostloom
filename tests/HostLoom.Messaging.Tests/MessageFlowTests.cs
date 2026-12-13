@@ -10,6 +10,33 @@ namespace HostLoom.Tests;
 public sealed class MessageFlowTests
 {
     [Fact]
+    public async Task Aliased_request_echoes_the_callers_registered_response_name()
+    {
+        using var host = await StartAsync();
+        var frame = Frame(
+            $$"""
+            {
+              "messageId": "{{Guid.NewGuid()}}",
+              "kind": "Request",
+              "messageType": "echo.previous",
+              "responseType": "echoed.previous",
+              "sentAt": "2026-09-20T10:00:00Z",
+              "body": "{{Body(new Echo("a"))}}"
+            }
+            """
+        );
+        using var response = JsonDocument.Parse(
+            await Broker(host).DeliverRequestAsync("echo", frame)
+        );
+        Assert.Equal("Response", response.RootElement.GetProperty("kind").GetString());
+        Assert.Equal(
+            "echoed.previous",
+            response.RootElement.GetProperty("messageType").GetString()
+        );
+        Assert.Equal(1, Handled(host));
+    }
+
+    [Fact]
     public async Task A_frame_without_flow_fields_still_runs_and_the_reply_joins_its_message_id()
     {
         using var host = await StartAsync();
@@ -252,6 +279,8 @@ public sealed class MessageFlowTests
         builder
             .Services.AddHostLoom()
             .UseTransport<RecordingBroker>()
+            .AddMessageName<Echo>("echo.current", "echo.previous")
+            .AddMessageName<Echoed>("echoed.current", "echoed.previous")
             .AddHandler<Echo, Echoed, ContinuingHandler>("echo")
             .AddHandler<Nested, NestedResult, NestedHandler>("nested")
             .AddSubscriber<Placed, PlacedHandler>("orders");

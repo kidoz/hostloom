@@ -142,7 +142,13 @@ internal sealed partial class MessageDispatcher
             throw new ReceiveSuspendedException(endpoint, subscription: null, resumeAt);
         }
 
-        if (!_configuration.TryGetHandler(endpoint, request.MessageType, out var registration))
+        if (
+            !_configuration.TryGetHandler(
+                endpoint,
+                _configuration.Names.Resolve(request.MessageType),
+                out var registration
+            )
+        )
         {
             var unknownTags = new TagList
             {
@@ -164,12 +170,18 @@ internal sealed partial class MessageDispatcher
         var tags = new TagList
         {
             { "messaging.destination.name", endpoint.Value },
-            { "messaging.message.type", request.MessageType },
+            { "messaging.message.type", registration.MessageType },
             { HostLoomDiagnostics.MessageKindTag, HostLoomDiagnostics.RequestKind },
         };
 
         var registeredResponseType = MessageTypeName.For(registration.ResponseType);
-        if (!string.Equals(request.ResponseType, registeredResponseType, StringComparison.Ordinal))
+        if (
+            !string.Equals(
+                _configuration.Names.Resolve(request.ResponseType),
+                registeredResponseType,
+                StringComparison.Ordinal
+            )
+        )
         {
             return EncodeFault(
                 request,
@@ -187,7 +199,7 @@ internal sealed partial class MessageDispatcher
         );
         activity?.SetTag("messaging.operation.type", "process");
         activity?.SetTag("messaging.destination.name", endpoint.Value);
-        activity?.SetTag("messaging.message.type", request.MessageType);
+        activity?.SetTag("messaging.message.type", registration.MessageType);
         activity?.SetTag("messaging.message.id", request.MessageId);
         MessageFlow.Tag(activity);
 
@@ -199,13 +211,13 @@ internal sealed partial class MessageDispatcher
             var message =
                 _serializer.Deserialize(request.Body, registration.RequestType)
                 ?? throw new MalformedEnvelopeException(
-                    $"Request body for '{request.MessageType}' was null."
+                    $"Request body for '{registration.MessageType}' was null."
                 );
 
             receiveContext = new RequestReceiveContext(
                 endpoint,
                 request.MessageId,
-                request.MessageType,
+                registration.MessageType,
                 registration.ExecutorType,
                 message,
                 cancellationToken
@@ -221,7 +233,7 @@ internal sealed partial class MessageDispatcher
                 activity?.SetStatus(ActivityStatusCode.Error, HandlerNotRunFaultMessage);
                 _logger.LogWarning(
                     "A receive filter completed request '{MessageType}' on endpoint '{Endpoint}' without running its handler.",
-                    request.MessageType,
+                    registration.MessageType,
                     endpoint.Value
                 );
                 return EncodeFault(
@@ -271,7 +283,7 @@ internal sealed partial class MessageDispatcher
             _logger.LogError(
                 exception,
                 "Request '{MessageType}' on endpoint '{Endpoint}' faulted.",
-                request.MessageType,
+                registration.MessageType,
                 endpoint.Value
             );
             return EncodeFault(request, tags, DescribeFault(exception, _includeFaultDetails));

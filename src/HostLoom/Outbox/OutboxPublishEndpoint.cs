@@ -10,6 +10,7 @@ namespace HostLoom;
 internal sealed class OutboxPublishEndpoint(
     IRequestBroker broker,
     IMessageSerializer serializer,
+    MessageNames names,
     IOutboxStore store,
     OutboxRelay relay,
     TimeProvider clock,
@@ -33,7 +34,7 @@ internal sealed class OutboxPublishEndpoint(
         }
 
         var eventType = @event.GetType();
-        var messageType = MessageTypeName.For(eventType);
+        var messageType = names.Outbound(eventType, options.Value);
         var now = clock.GetUtcNow();
         var (conversationId, initiatorId) = MessageFlow.StampOutbound();
         var envelope = new MessageEnvelope

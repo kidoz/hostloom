@@ -13,6 +13,10 @@ public sealed class HostLoomOptions
     /// </summary>
     public int MaxFrameBytes { get; set; } = DefaultMaxFrameBytes;
 
+    /// <summary>Emit the pre-upgrade CLR names for generic contracts until all receivers can read
+    /// version-independent names. Explicitly registered message names always take precedence.</summary>
+    public bool UseLegacyGenericMessageNames { get; set; }
+
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
