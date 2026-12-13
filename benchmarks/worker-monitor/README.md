@@ -274,6 +274,58 @@ per known tenant. The report sets `source_truncated` to `true` for
 `configuration-changed`, to `false` for `exported` and to `null` when
 unknown. Even a clean export can miss a peak outside the recorded interval.
 
+## Compare notification delays
+
+Add `--compare-delays` to include a per-tenant `delay_comparison` in the
+selection report. The replayable window stays identical. From the repository
+root, compare the longest poll with its neighbors in each hosted scan.
+
+```sh
+bench=benchmarks/worker-monitor
+out=$(mktemp -d)
+for ms in 2 3250; do
+  uv run --locked --quiet python -B "$bench/extract_peak.py" "$bench/hosted-scan-${ms}ms.json" \
+    --selection longest_poll --compare-delays \
+    > "$out/window-$ms.json" 2> "$out/report-$ms.json" || { cat "$out/report-$ms.json" >&2; break; }
+  cat "$out/report-$ms.json"
+done
+```
+
+In both synthetic runs, poll 1 was the longest and had no preceding
+neighbor. The second worker's times below are in milliseconds. The JSON
+uses integer microseconds.
+
+| First send | Poll | Earlier sends | Other time before observation | Observation to finish | Poll to finish | Source to finish |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 ms | 1 (peak) | 2 | 3 | 2 | 7 | 107 |
+| 2 ms | 2 | 0 | 3 | 2 | 5 | 505 |
+| 3,250 ms | 1 (peak) | 3,250 | 3 | 2 | 3,255 | 3,355 |
+| 3,250 ms | 2 | 0 | 3 | 2 | 5 | 1,761 |
+
+In the held-send run, waiting on the first worker accounts for the entire
+3,250 ms difference in poll-to-finish time. The catch-up poll still finished
+1,761 ms after the source changed. Its 5 ms poll-to-finish time excludes
+the wait before that poll started.
+
+Each poll lists its original number, counts of sent, failed, disabled and
+unchanged observations, and a separate removal count. `with_source` counts
+sent and failed attempts with a known source timestamp. For each attempt,
+the extractor checks that these three intervals sum to `poll_to_finish_us`.
+
+- `prior_send_us` includes all earlier send intervals, even failed attempts.
+- `other_before_observation_us` includes cleanup, registry work and all
+  other gaps before the worker was observed.
+- `observation_to_finish_us` includes any wait before the worker's own send
+  starts and the time until it succeeds or fails.
+
+When both polls sent successfully at the same one-based scan position, the
+neighbor row includes `peak_minus_neighbor` for each interval and the total.
+A positive difference means the peak took longer. Check `same_worker`
+before interpreting a position comparison as a worker comparison.
+The source-to-finish difference appears only when both timestamps are known.
+Missing positions and unsuccessful pairs have no difference. Server send
+completion gives no evidence of client receipt.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run

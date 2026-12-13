@@ -155,12 +155,27 @@ class PeakTests(unittest.TestCase):
             for method in SELECTIONS:
                 for neighbors in (0, 1, 2):
                     with self.subTest(name=name, method=method, neighbors=neighbors):
-                        window, report = extract_peak(trace, method, neighbors)
-                        peak = report["monitors"]["t1"]["peak_poll"] - 1
+                        window, report = extract_peak(trace, method, neighbors, include_delays=True)
+                        info = report["monitors"]["t1"]
+                        peak = info["peak_poll"] - 1
                         self.assertEqual(
                             replay(window)["monitors"]["t1"]["polls"],
                             full[max(0, peak - neighbors) : peak + neighbors + 1],
                         )
+                        for poll in info["delay_comparison"]:
+                            raw = trace["monitors"][0]["polls"][poll["poll"] - 1]
+                            self.check_delays(raw, poll)
+
+    def check_delays(self, raw: Record, poll: Record) -> None:
+        prior = 0
+        for obs, row in zip(raw["observations"], poll["observations"], strict=True):
+            self.assertEqual(row["prior_send_us"], prior)
+            self.assertEqual(row["other_before_observation_us"], obs["at_us"] - prior)
+            if "send" in obs:
+                send = obs["send"]
+                self.assertEqual(row["poll_to_finish_us"], send["finish_us"])
+                self.assertEqual(row["observation_to_finish_us"], send["finish_us"] - obs["at_us"])
+                prior += send["finish_us"] - send["start_us"]
 
     def test_invalid_options_and_malformed_discarded_poll(self) -> None:
         for reasons in ({"t2": "exported"}, {"t1": "bad"}):
@@ -187,6 +202,12 @@ class PeakTests(unittest.TestCase):
         run = subprocess.run(command, capture_output=True, check=True)
         self.assertEqual(len(replay(json.loads(run.stdout))["monitors"]["t1"]["polls"]), 3)
         self.assertTrue(json.loads(run.stderr)["monitors"]["t1"]["source_truncated"])
+        self.assertNotIn("delay_comparison", json.loads(run.stderr)["monitors"]["t1"])
+        compared = subprocess.run([*command, "--compare-delays"], capture_output=True, check=True)
+        self.assertEqual(compared.stdout, run.stdout)
+        info = json.loads(compared.stderr)["monitors"]["t1"]
+        self.assertTrue(info["source_truncated"])
+        self.assertEqual([p["poll"] for p in info["delay_comparison"]], [1, 2, 3])
         bad = subprocess.run([*command, "--stop-reason", "t1=exported"], capture_output=True)
         self.assertEqual((bad.returncode, bad.stdout), (2, b""))
         with TemporaryDirectory() as root:
@@ -195,6 +216,99 @@ class PeakTests(unittest.TestCase):
             bad = subprocess.run([*command[:3], invalid], capture_output=True)
             self.assertEqual((bad.returncode, bad.stdout), (2, b""))
             self.assertIn(b"Duplicate JSON field", bad.stderr)
+
+
+class DelayComparisonTests(unittest.TestCase):
+    def test_short_and_held_sends_explain_the_second_position(self) -> None:
+        for duration, source_age in ((2, 107000), (3250, 3355000)):
+            with self.subTest(duration=duration):
+                trace = fixture(f"hosted-scan-{duration}ms")
+                _, report = extract_peak(trace, "longest_poll", include_delays=True)
+                info = report["monitors"]["t1"]
+                self.assertEqual((info["missing_before"], info["missing_after"]), (1, 0))
+                peak, neighbor = info["delay_comparison"]
+                self.assertEqual(peak["with_source"], {"sent": 2, "failed": 0})
+                second = peak["observations"][1]
+                self.assertEqual(second["prior_send_us"], duration * 1000)
+                self.assertEqual(second["other_before_observation_us"], 3000)
+                self.assertEqual(second["observation_to_finish_us"], 2000)
+                self.assertEqual(second["poll_to_finish_us"], duration * 1000 + 5000)
+                self.assertEqual(second["source_to_finish_us"], source_age)
+                self.assertNotIn("peak_minus_neighbor", second)
+                later = neighbor["observations"][1]
+                self.assertTrue(later["same_worker"])
+                self.assertEqual(
+                    later["peak_minus_neighbor"],
+                    {
+                        "prior_send_us": duration * 1000,
+                        "other_before_observation_us": 0,
+                        "observation_to_finish_us": 0,
+                        "poll_to_finish_us": duration * 1000,
+                        "source_to_finish_us": -398000 if duration == 2 else 1594000,
+                    },
+                )
+
+    def test_failed_attempt_contributes_wait_but_no_success_pair(self) -> None:
+        trace = fixture("monitor-50ms")
+        trace["monitors"][0]["polls"][1]["observations"][1]["source_us"] = 2000000
+        _, report = extract_peak(trace, neighbors=3, include_delays=True)
+        peak, neighbor, _, empty = report["monitors"]["t1"]["delay_comparison"]
+        self.assertEqual(
+            neighbor["counts"],
+            {
+                "sent": 1,
+                "failed": 1,
+                "unchanged": 1,
+                "disabled": 0,
+                "removed": 1,
+            },
+        )
+        self.assertEqual(neighbor["with_source"], {"sent": 0, "failed": 1})
+        unchanged, failed, sent = neighbor["observations"]
+        self.assertNotIn("poll_to_finish_us", unchanged)
+        self.assertNotIn("peak_minus_neighbor", failed)
+        self.assertEqual(failed["poll_to_finish_us"], 5000)
+        self.assertEqual(sent["prior_send_us"], 2000)
+        self.assertFalse(sent["same_worker"])
+        self.assertEqual(peak["observations"][2]["prior_send_us"], 52000)
+        self.assertEqual(sent["peak_minus_neighbor"]["poll_to_finish_us"], 50000)
+        self.assertNotIn("source_to_finish_us", sent["peak_minus_neighbor"])
+        self.assertEqual(empty["counts"]["removed"], 3)
+        self.assertEqual(empty["observations"], [])
+
+    def test_interior_peak_preserves_numbers_and_partial_clocks(self) -> None:
+        trace = fixture("hosted-scan-2ms")
+        trace.update(kind="capture", selection="longest_poll")
+        polls = trace["monitors"][0]["polls"]
+        polls[2]["end_us"] = 9000
+        del polls[1]["observations"][1]["source_us"]
+        _, report = extract_peak(trace, include_delays=True)
+        before, peak, after = report["monitors"]["t1"]["delay_comparison"]
+        self.assertEqual([p["poll"] for p in (before, peak, after)], [2, 3, 4])
+        self.assertEqual(before["with_source"]["sent"], 0)
+        diff = before["observations"][1]["peak_minus_neighbor"]
+        self.assertEqual(diff["poll_to_finish_us"], 0)
+        self.assertNotIn("source_to_finish_us", diff)
+        self.assertNotIn("peak_minus_neighbor", after["observations"][1])
+
+    def test_disabled_tenant_and_zero_neighbors(self) -> None:
+        trace = fixture()
+        other = fixture("synthetic")["monitors"][0]
+        other.update(tenant="t2", enabled=False)
+        for poll in other["polls"]:
+            for row in poll["observations"]:
+                row.pop("send", None)
+        trace["monitors"].append(other)
+        _, report = extract_peak(trace, neighbors=0, include_delays=True)
+        (active,) = report["monitors"]["t1"]["delay_comparison"]
+        (disabled,) = report["monitors"]["t2"]["delay_comparison"]
+        self.assertEqual((active["poll"], disabled["poll"]), (2, 1))
+        self.assertEqual(active["counts"]["sent"], 1)
+        self.assertEqual(disabled["counts"]["disabled"], 2)
+        self.assertEqual(disabled["counts"]["unchanged"], 1)
+        for row in disabled["observations"]:
+            self.assertEqual(row["prior_send_us"], 0)
+            self.assertNotIn("observation_to_finish_us", row)
 
 
 if __name__ == "__main__":
