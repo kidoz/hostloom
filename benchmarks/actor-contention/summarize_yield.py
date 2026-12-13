@@ -8,6 +8,7 @@ from statistics import median
 from summarize import Trial, quiet
 
 type Comparison = tuple[Trial, Trial]
+DELAYS = ("delay_p50_us", "delay_p99_us", "delay_p999_us")
 
 
 def pairs(path: Path) -> list[Comparison]:
@@ -24,6 +25,13 @@ def pairs(path: Path) -> list[Comparison]:
         raise ValueError(f"Incomplete trials in {path}")
     for r in rows:
         offered, full = int(r["offered"]), int(r["full"])
+        # Older yield replays predate the delay columns.
+        if any(key in r for key in DELAYS):
+            if not all(r.get(key) for key in DELAYS):
+                raise ValueError(f"Incomplete delay percentiles in {path}")
+            p50, p99, p999 = (float(r[key]) for key in DELAYS)
+            if not 0 <= p50 <= p99 <= p999 <= float(r["elapsed_ms"]) * 1000 + 0.001:
+                raise ValueError(f"Invalid delay percentiles in {path}: {r}")
         if not (
             offered + int(r["missed"]) == int(r["scheduled"]) == 1_000_000
             and offered - full == int(r["accepted"]) == int(r["completed"]) > 0
@@ -59,6 +67,26 @@ def describe_mode(group: tuple[Trial, ...]) -> None:
         f" gaps={mid('long_gaps'):g} gap_ms={mid('long_gap_us') / 1000:.3f}"
         f" max_us={mid('max_busy_us'):.3f} worst_us={max(float(r['max_busy_us']) for r in group):.3f}"
     )
+    if DELAYS[0] in group[0]:
+        print("  ", " ".join(f"{key}={mid(key):.3f}" for key in DELAYS))
+
+
+def describe_delays(selected: list[Comparison]) -> None:
+    for key in DELAYS:
+        changes = [float(b[key]) - float(a[key]) for a, b in selected]
+        print(
+            f"  {key} change={median(changes):+.3f}"
+            f" ({min(changes):+.3f} to {max(changes):+.3f}), lower in {sum(c < 0 for c in changes)}"
+        )
+    shorter = [(a, b) for a, b in selected if float(b["max_busy_us"]) < float(a["max_busy_us"])]
+    faster = [
+        (a, b) for a, b in shorter if all(float(b[key]) < float(a[key]) for key in DELAYS[1:])
+    ]
+    retained = sum(int(b["completed"]) >= int(a["completed"]) for a, b in faster)
+    print(
+        f"  shorter maximum gap={len(shorter)}, also lower p99 and p99.9={len(faster)},"
+        f" also no fewer completions={retained}"
+    )
 
 
 def describe(label: str, selected: list[Comparison]) -> None:
@@ -76,6 +104,8 @@ def describe(label: str, selected: list[Comparison]) -> None:
         f" gap_ms={median(gaps):+.3f}, longer in {sum(g > 0 for g in gaps)}"
         f" max_us={median(peaks):+.3f}, longer in {sum(p > 0 for p in peaks)}"
     )
+    if DELAYS[0] in selected[0][0]:
+        describe_delays(selected)
 
 
 def main(folder: Path, suffixes: list[str], quiet_only: bool) -> None:
@@ -91,6 +121,8 @@ def main(folder: Path, suffixes: list[str], quiet_only: bool) -> None:
         selected.extend(batch)
     if not selected:
         raise ValueError("No eligible trials")
+    if len({DELAYS[0] in a for a, _ in selected}) != 1:
+        raise ValueError("Analyze trials with and without delay percentiles separately")
     for key in ("scheduled", "missed", "offered", "full", "completed", "yield_calls"):
         print(key, sum(int(r[key]) for pair in selected for r in pair))
     for n in ("1", "8"):

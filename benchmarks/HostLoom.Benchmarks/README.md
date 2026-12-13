@@ -58,6 +58,9 @@ reader spends off CPU while producers accept or refuse sends.
 The [producer yield comparison](../actor-contention/yield/README.md)
 measures what happens to completed sends and reader pauses when a
 producer calls `Thread.Yield()` once after `Full` without retrying.
+The [handler entry study](../actor-contention/yield/Delay.md) reports
+p50, p99 and p99.9 from scheduled send to handler entry for admitted
+messages and checks how often shorter pauses coincide with lower delay.
 
 ### Turn tracing
 

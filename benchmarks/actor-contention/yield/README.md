@@ -39,8 +39,9 @@ The first batch (A–E) and repeat (G–J, then F) both improved the
 median completed share, by 2.93 and 2.09 points respectively. Total
 time in long gaps fell by 0.714 ms in the first batch and rose by
 3.252 ms in the repeat. A shorter maximum did not reliably translate
-into less cumulative delay. Next, measure how long admitted messages
-take to reach the handler, alongside the missed and refused sends.
+into less cumulative delay. The [handler entry study](Delay.md)
+measures p50, p99 and p99.9 delay for admitted messages alongside
+missed and refused sends in a fresh replay.
 
 The [raw results](2026-12-13/) retain all 160 measured trials.
 [Background samples](2026-12-13/background.csv) show competing builds

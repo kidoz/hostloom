@@ -354,8 +354,9 @@ That estimate includes both blocking and waiting to be scheduled.
 In the [producer yield comparison](../../benchmarks/actor-contention/yield/README.md),
 yielding once after `Full` shortened the longest reader pause in most
 eight-producer trials. It also led to more missed arrivals and did
-not consistently reduce total time in long pauses. Keep refusal handling
-specific to the application.
+not consistently reduce total time in long pauses. A [follow-up replay](../../benchmarks/actor-contention/yield/Delay.md)
+found that a shorter pause could still come with higher p99 delay
+or fewer completions. Keep refusal handling specific to the application.
 
 ### Trace local actor turns
 

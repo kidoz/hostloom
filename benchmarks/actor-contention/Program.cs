@@ -12,7 +12,7 @@ internal static class Program
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
     private static readonly long Duration = Stopwatch.Frequency / 2;
 
-    private readonly record struct Turn(int Id, long Finished);
+    private readonly record struct Turn(int Id, long Entered);
 
     private sealed class Reader : IActor<int, int>
     {
@@ -49,7 +49,7 @@ internal static class Program
             "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us";
         if (args[0] == "yield")
         {
-            Console.WriteLine(header + ",yield_calls");
+            Console.WriteLine(header + ",yield_calls,delay_p50_us,delay_p99_us,delay_p999_us");
             // Keep each pair adjacent. Reverse both orders on alternate trials.
             for (var trial = 0; trial <= 4; trial++)
             {
@@ -202,12 +202,12 @@ internal static class Program
             if (acknowledged <= 0)
                 throw new InvalidOperationException("Duplicate or unadmitted message.");
             outcomes[turn.Id] = 0;
-            var previous = reader.Turns[i - 1].Finished;
+            var previous = reader.Turns[i - 1].Entered;
             if (i == 1 || acknowledged > previous)
                 continue;
-            study?.MarkBusy(i, previous, turn.Finished);
+            study?.MarkBusy(i, previous, turn.Entered);
             busy++;
-            var gap = turn.Finished - previous;
+            var gap = turn.Entered - previous;
             longest = Math.Max(longest, gap);
             if (gap < Stopwatch.Frequency / 100_000)
                 continue;
@@ -235,7 +235,15 @@ internal static class Program
             $"{mode},{trial},{producers},{Count},{Count - offered},{offered},{accepted},{full},{completed},{elapsed.TotalMilliseconds:F4},{offered * 2},{completed / elapsed.TotalSeconds:F0},{100d * full / offered:F4},{busy},{Us(longest):F3},{gaps},{Us(total):F3}"
         );
         if (mode is "baseline" or "yield")
+        {
+            // After exact drain validation, reuse the outcome buffer and skip the priming ask.
             row += FormattableString.Invariant($",{calls}");
+            row += EntryDelays(
+                start,
+                reader.Turns.AsSpan(1, completed),
+                outcomes.AsSpan(0, completed)
+            );
+        }
         else if (ownership)
             row += details;
         else if (profile)
@@ -252,6 +260,27 @@ internal static class Program
             row += ",,,,,,,,,,";
         Console.WriteLine(row);
     }
+
+    private static string EntryDelays(long start, ReadOnlySpan<Turn> turns, Span<long> delays)
+    {
+        for (var i = 0; i < turns.Length; i++)
+        {
+            // Match the producer's schedule by ID, even when producers arrive out of order.
+            var due = start + turns[i].Id * Duration / Count;
+            delays[i] = turns[i].Entered - due;
+            if (delays[i] < 0)
+                throw new InvalidOperationException(
+                    "Handler entered before the scheduled arrival."
+                );
+        }
+        delays.Sort();
+        return FormattableString.Invariant(
+            $",{NearestRank(delays, 500):F3},{NearestRank(delays, 990):F3},{NearestRank(delays, 999):F3}"
+        );
+    }
+
+    private static double NearestRank(ReadOnlySpan<long> sorted, int perThousand) =>
+        Us(sorted[(sorted.Length * perThousand - 1) / 1000]);
 
     private static double Us(long ticks) => ticks * 1_000_000d / Stopwatch.Frequency;
 
