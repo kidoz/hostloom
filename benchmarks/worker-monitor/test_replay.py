@@ -8,6 +8,63 @@ from pathlib import Path
 from replay import Record, replay, summarize, unique
 
 
+class MonitorTraceTests(unittest.TestCase):
+    """Compare replay results with the two independently recorded monitor runs."""
+
+    @staticmethod
+    def trace(delay_ms: int) -> Record:
+        path = Path(__file__).with_name(f"monitor-{delay_ms}ms.json")
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+    def test_replay_matches_registry_and_notification_calls(self) -> None:
+        for delay in (50, 2):
+            with self.subTest(first_send_ms=delay):
+                trace = self.trace(delay)
+                recorded = trace["monitors"][0]["polls"]
+                polls = replay(trace)["monitors"]["t1"]["polls"]
+                self.assertEqual(len(polls), 4)
+                calls = []
+                for source, poll in zip(recorded, polls, strict=True):
+                    self.assertEqual(poll["duration_us"], source["end_us"])
+                    for obs, row in zip(source["observations"], poll["observations"], strict=True):
+                        self.assertEqual(row["worker"], obs["worker"])
+                        self.assertEqual(row["observed_us"], obs["at_us"])
+                        if "send" not in obs:
+                            self.assertEqual(row["outcome"], "unchanged")
+                            self.assertNotIn("poll_to_finish_us", row)
+                            continue
+                        send = obs["send"]
+                        calls.append((row["worker"], row["outcome"]))
+                        self.assertEqual(row["poll_to_finish_us"], send["finish_us"])
+                        self.assertEqual(
+                            row["observation_to_finish_us"], send["finish_us"] - obs["at_us"]
+                        )
+                self.assertEqual(
+                    calls,
+                    [
+                        ("w1", "sent"),
+                        ("w2", "sent"),
+                        ("w3", "sent"),
+                        ("w2", "failed"),
+                        ("w4", "sent"),
+                        ("w3", "sent"),
+                    ],
+                )
+                self.assertEqual(
+                    [p["removed"] for p in polls], [[], ["w3"], ["w1"], ["w2", "w3", "w4"]]
+                )
+                self.assertEqual(polls[2]["observations"][0]["outcome"], "unchanged")
+
+    def test_shortening_first_send_predicts_independent_run(self) -> None:
+        slow = self.trace(50)
+        fast = self.trace(2)
+        for trace, expected in ((slow, 55000), (fast, 7000)):
+            second = trace["monitors"][0]["polls"][0]["observations"][1]
+            self.assertEqual(second["send"]["finish_us"], expected)
+            self.assertEqual(expected - second["at_us"], 2000)
+        self.assertEqual(replay(slow, cap=2000)["monitors"], replay(fast)["monitors"])
+
+
 class ReplayTests(unittest.TestCase):
     def setUp(self) -> None:
         self.trace: Record = json.loads(

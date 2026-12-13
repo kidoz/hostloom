@@ -34,6 +34,36 @@ These times are inputs and arithmetic on a synthetic trace. They establish
 how serial waiting affects later positions. They cannot establish production
 frequency, acceptable freshness or the benefit of switching to actors.
 
+## Check against the running monitor
+
+Two independent runs of the serial monitor at revision `a568f65` used the
+same four scans and a controlled clock. The registry and notification
+client were test doubles. The real poll loop body and notification service
+ran unchanged. Each run started with an empty snapshot map. These traces
+are separate from the three-poll example above.
+
+| First send | Second worker observed | Second send finished | Third send finished | First poll finished |
+| --- | ---: | ---: | ---: | ---: |
+| [50 ms](monitor-50ms.json) | 53 ms | 55 ms | 58 ms | 59 ms |
+| [2 ms](monitor-2ms.json) | 5 ms | 7 ms | 10 ms | 11 ms |
+
+All times are relative to poll start. The second and third sends each
+took 2 ms from observation to completion in both runs. Applying the
+2 ms cap to the 50 ms trace reproduced the independently recorded
+short run across all four polls, including the per-position summaries.
+
+Each run made nine observations of four workers and attempted six sends.
+In poll two, the send for `w2` failed and the monitor continued to `w4`.
+In poll three it suppressed the unchanged `w2` snapshot and announced
+`w3` again after its absence from poll two. The last scan was empty.
+The [regression checks](test_replay.py) verify the send sequence, both
+completion clocks, unchanged observations and removals.
+
+The test driver invoked each poll directly at one-second intervals.
+Only the active task count varied within a worker's snapshot. The
+recordings describe controlled server calls. They provide no evidence
+about timer overruns, live traffic or client delivery.
+
 ## Reproduce
 
 From the repository root with uv and the locked Python environment, run
@@ -51,6 +81,9 @@ in that poll by the saved time. It preserves all other gaps, outcomes,
 snapshots and poll start times. It rejects a shift that puts an observation
 before its known source change. Captured traces always use recorded times.
 The [tests](test_replay.py) also run in `just python-check`.
+
+To compare the two recorded monitor runs alone, run
+`uv run --locked python -B benchmarks/worker-monitor/test_replay.py MonitorTraceTests`.
 
 ## Trace format v1
 
