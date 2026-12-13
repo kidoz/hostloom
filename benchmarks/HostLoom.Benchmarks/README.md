@@ -73,6 +73,14 @@ the same burst with a slow asynchronous turn. It reports scheduled
 sends, admissions, refusals, missed sends and handler entry delay by
 actor and phase.
 
+### Serial worker monitor
+
+The [offline replay](../worker-monitor/README.md) shows how a slow
+notification delays later workers in a registry scan. It validates
+snapshot changes and reports time to notification completion from both
+poll start and worker observation. The synthetic example illustrates
+the serial baseline before any actor comparison.
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`

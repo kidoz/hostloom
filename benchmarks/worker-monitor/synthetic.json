@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "kind": "synthetic",
+  "revision": "a568f65",
+  "selection": "fixture",
+  "monitors": [
+    {
+      "tenant": "t1",
+      "interval_us": 1000000,
+      "enabled": true,
+      "initial": {"w3": "s1"},
+      "polls": [
+        {
+          "start_us": 1000000,
+          "cleanup_us": 1000,
+          "scan_end_us": 57000,
+          "end_us": 58000,
+          "observations": [
+            {
+              "worker": "w1", "snapshot": "s1", "changed": true, "at_us": 2000,
+              "send": {"start_us": 2000, "finish_us": 52000, "outcome": "sent"}
+            },
+            {
+              "worker": "w2", "snapshot": "s1", "changed": true, "at_us": 53000,
+              "source_us": 990000,
+              "send": {"start_us": 53000, "finish_us": 55000, "outcome": "sent"}
+            },
+            {"worker": "w3", "snapshot": "s1", "changed": false, "at_us": 56000}
+          ],
+          "removed": []
+        },
+        {
+          "start_us": 2000000,
+          "cleanup_us": 1000,
+          "scan_end_us": 6500,
+          "end_us": 7000,
+          "observations": [
+            {"worker": "w1", "snapshot": "s1", "changed": false, "at_us": 2000},
+            {
+              "worker": "w2", "snapshot": "s2", "changed": true, "at_us": 3000,
+              "send": {"start_us": 3500, "finish_us": 5500, "outcome": "failed"}
+            }
+          ],
+          "removed": ["w3"]
+        },
+        {
+          "start_us": 3000000,
+          "cleanup_us": 1000,
+          "scan_end_us": 5000,
+          "end_us": 5500,
+          "observations": [
+            {"worker": "w2", "snapshot": "s2", "changed": false, "at_us": 2000},
+            {
+              "worker": "w3", "snapshot": "s1", "changed": true, "at_us": 3000,
+              "send": {"start_us": 3000, "finish_us": 4000, "outcome": "sent"}
+            }
+          ],
+          "removed": ["w1"]
+        }
+      ]
+    }
+  ]
+}

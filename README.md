@@ -1116,8 +1116,8 @@ just python-format
 just python-check
 ```
 
-`python-check` checks formatting without changing files, runs Ruff and ty, and executes the
-composition budget checker tests. It does not run performance measurements or external services.
+`python-check` checks formatting without changing files, runs Ruff and ty, and tests the
+composition, chaos, data-grid and worker monitor tools. It runs offline.
 
 The suite above is deterministic and in-process. The RabbitMQ and Kafka adapters
 and the Redis cache and lock backend are additionally exercised against real

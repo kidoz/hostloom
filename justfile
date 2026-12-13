@@ -33,6 +33,7 @@ python-check:
     uv run --locked python -B scripts/test-chaos-runner.py
     uv run --locked python -B scripts/test-data-grid-environment-checks.py
     uv run --locked python -B scripts/test-data-grid-feasibility-checks.py
+    uv run --locked python -B benchmarks/worker-monitor/test_replay.py
 
 # Restore the solution's package graph.
 restore:
