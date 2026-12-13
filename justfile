@@ -35,6 +35,7 @@ python-check:
     uv run --locked python -B scripts/test-data-grid-feasibility-checks.py
     uv run --locked python -B benchmarks/worker-monitor/test_replay.py
     uv run --locked python -B benchmarks/worker-monitor/test_peak.py
+    uv run --locked python -B benchmarks/worker-monitor/test_reconcile_changes.py
 
 # Restore the solution's package graph.
 restore:

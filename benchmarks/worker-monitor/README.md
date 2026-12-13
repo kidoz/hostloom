@@ -106,6 +106,56 @@ affects visibility. Neither establishes the deployed registry's behavior.
 Use the recorded short run for comparison. The replay's first-send cap
 keeps poll starts and snapshots fixed, so it cannot simulate missed ticks.
 
+## Reconcile source changes
+
+Use the [reconciliation tool](reconcile_changes.py) with the full polling
+trace and an independent schedule for the same tenant. From the repository
+root, run the three hosted cases with the same five scheduled changes.
+
+```sh
+bench=benchmarks/worker-monitor
+for run in scan-2ms scan-3250ms yield-3250ms; do
+  uv run --locked python -B "$bench/reconcile_changes.py" \
+    "$bench/hosted-$run.json" "$bench/hosted-schedule.json" || break
+done
+```
+
+| First send and registry read | Sent | Failed | Skipped before observation |
+| --- | ---: | ---: | --- |
+| 2 ms, scan start | 5 | 0 | None |
+| 3,250 ms, scan start | 4 | 0 | `w2` at `s2` |
+| 3,250 ms, when yielded | 3 | 0 | `w2` at `s1` and `s2` |
+
+Both held runs missed `s2` before the monitor could attempt a send.
+Retrying failed sends alone cannot recover it. The scan-start run also
+sent a stale `s1`. Whether the application needs every transition or
+only the latest state affects how to interpret these results.
+
+**Inputs.** Supply the complete [schedule](hosted-schedule.json) on the
+same relative clock and with the same pseudonyms as the trace. Pass
+`--tenant t1` to choose a monitor when the trace has more than one.
+`ticks_us` must contain strictly increasing timer timestamps. Each entry
+in `changes` needs a worker, snapshot and source time in microseconds,
+strictly increasing per worker. The tool rejects clocked observations
+that have no exact match on all three fields.
+
+**Reading the JSON.** Each scheduled change contributes once to `counts`.
+The first matching observation supplies its outcome (`sent`, `failed`,
+`disabled` or `unchanged`). The report retains subsequent observations
+with their poll numbers and scan positions. An unchanged repeat after a
+failed send leaves the original failure visible. A send records server
+completion only.
+
+An unobserved change counts as `skipped` only if a newer version of that
+worker was observed within the trace. At a cold start on the first timer
+tick, the latest version already present for each worker is in scope.
+Other unmatched changes before the trace, changes after it and changes
+without a newer observation remain `unknown`. Observations without a
+source clock appear in `unclocked_observations`. If one could be the
+first sighting of a change, its outcome remains `unknown` with reason
+`missing_source`. The bounded recorder omits source times, so its exports
+alone cannot establish which changes were skipped.
+
 ## Heartbeats in the dashboard's in-memory registry
 
 The hosted monitor at `a568f65` also ran with the dashboard's own
@@ -343,8 +393,8 @@ to 2,000 µs, leaving shorter sends unchanged. It shifts subsequent events
 in that poll by the saved time. It preserves all other gaps, outcomes,
 snapshots and poll start times. It rejects a shift that puts an observation
 before its known source change. Captured traces always use recorded times.
-The [replay tests](test_replay.py) and [peak selection tests](test_peak.py)
-run in `just python-check`.
+The [replay tests](test_replay.py), [peak selection tests](test_peak.py)
+and [reconciliation tests](test_reconcile_changes.py) run in `just python-check`.
 
 To compare the two recorded monitor runs alone, run
 `uv run --locked python -B benchmarks/worker-monitor/test_replay.py MonitorTraceTests`.
@@ -352,7 +402,8 @@ To compare the two recorded monitor runs alone, run
 For the hosted traces, run
 `uv run --locked python -B benchmarks/worker-monitor/test_replay.py HostedMonitorTests`.
 Pass any of the three hosted poll files to `replay.py` for the detailed
-report. The separate schedule is input to the tests.
+report. The [source reconciliation](#reconcile-source-changes) uses the
+separate schedule to account for changes missing from the polls.
 
 ## Trace format v1
 
