@@ -11,6 +11,8 @@ are derived from release tags at publish time.
 - Generic message names now omit assembly versions. Receivers accept older frames. Upgrade receivers first or enable `UseLegacyGenericMessageNames` during rollout. `AddMessageName<T>` registers explicit names and inbound aliases.
 - In-memory requests time out during synchronous handler work. WebSocket snapshot timeouts discard buffered events and end the stream even if a provider returns normally after cancellation.
 - Distributed cache payload limits now cover complete stored envelopes and tagged negative entries on reads and writes.
+- Opt in to `RequireProductionSecurity` to validate broker TLS, credentials, reply routing, fault disclosure and WebSocket policies. CI checks the NuGet packages for experimental dependencies and assemblies.
+
 - `HostLoom.Analyzers` adds `HLM0021` for blocking calls inside local actor handlers. Blocking on a recognized HostLoom operation still produces only `HLM0002`. Both rules skip known zero-timeout polls and completed tasks.
 - `HostLoom.Analyzers` adds `HLM0020` for discarded tasks that can access a local actor after its handler completes, including explicit discards and `Task.Run` callbacks that capture the actor.
 - `HostLoom.Analyzers` adds `HLM0019` for direct `async void` calls and callbacks in experimental local actor handlers.

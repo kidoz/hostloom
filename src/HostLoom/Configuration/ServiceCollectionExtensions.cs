@@ -31,6 +31,11 @@ public static class ServiceCollectionExtensions
                     static options => options.MaxFrameBytes > 0,
                     "HostLoomOptions.MaxFrameBytes must be positive."
                 )
+                .Validate(
+                    static options =>
+                        !options.RequireProductionSecurity || !options.IncludeFaultDetails,
+                    "Production security requires IncludeFaultDetails to be disabled."
+                )
                 .ValidateOnStart();
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<IMessageSerializer, SystemTextJsonMessageSerializer>();

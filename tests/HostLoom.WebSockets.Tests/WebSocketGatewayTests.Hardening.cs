@@ -18,6 +18,78 @@ namespace HostLoom.Tests;
 /// </summary>
 public sealed partial class WebSocketGatewayTests
 {
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(WebSocketRoutePolicy.AnyAuthenticatedUser, false)]
+    [InlineData("catalog.keys", false)]
+    [InlineData(TopicKeyPolicy.SubjectOnly, true)]
+    [InlineData("catalog.keys", true)]
+    public async Task Production_keyed_topics_require_a_declared_key_policy(
+        string? policy,
+        bool allowed
+    )
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddAuthorization(o =>
+            o.AddPolicy(
+                "catalog.keys",
+                p =>
+                    p.RequireAssertion(context =>
+                        context.Resource is WebSocketTopicResource resource
+                        && context.User.HasClaim("catalog", resource.Key ?? "")
+                    )
+            )
+        );
+        builder
+            .Services.AddHostLoom(o => o.RequireProductionSecurity = true)
+            .UseInMemory()
+            .AddWebSocketGateway(o =>
+            {
+                o.DefaultAuthorizationPolicy = policy;
+                if (allowed)
+                    o.KeyAwareAuthorizationPolicies.Add("catalog.keys");
+            })
+            .AddTopic<StatusChanged>("status.changed", "status", value => value.Key);
+        using var host = builder.Build();
+        var token = TestContext.Current.CancellationToken;
+        if (allowed)
+        {
+            await host.StartAsync(token);
+            await host.StopAsync(token);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(token));
+    }
+
+    [Theory]
+    [InlineData("auth")]
+    [InlineData("origin")]
+    [InlineData("faults")]
+    [InlineData("missing")]
+    public async Task Production_gateway_rejects_unsafe_defaults(string setting)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder
+            .Services.AddHostLoom(o => o.RequireProductionSecurity = true)
+            .UseInMemory()
+            .AddWebSocketGateway(o =>
+            {
+                if (setting == "auth")
+                    o.RequireAuthenticatedUser = false;
+                if (setting == "origin")
+                    o.OriginMode = WebSocketOriginMode.Disabled;
+                if (setting == "faults")
+                    o.IncludeRemoteFaultMessages = true;
+                if (setting != "missing")
+                    o.DefaultAuthorizationPolicy = WebSocketRoutePolicy.AnyAuthenticatedUser;
+            })
+            .AddTopic<StatusChanged>("status.changed", "status");
+        using var host = builder.Build();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            host.StartAsync(TestContext.Current.CancellationToken)
+        );
+    }
+
     [Fact]
     public async Task Keyed_topic_denies_a_keyless_subscription_by_default()
     {

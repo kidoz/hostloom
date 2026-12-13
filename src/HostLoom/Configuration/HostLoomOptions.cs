@@ -17,6 +17,13 @@ public sealed class HostLoomOptions
     /// version-independent names. Explicitly registered message names always take precedence.</summary>
     public bool UseLegacyGenericMessageNames { get; set; }
 
+    /// <summary>
+    /// Require authenticated TLS and restricted reply routing in the built-in network brokers,
+    /// sanitized faults, and explicit WebSocket authorization including key-aware topic policies.
+    /// Enable for production deployments. Custom transports enforce their own connection policy.
+    /// </summary>
+    public bool RequireProductionSecurity { get; set; }
+
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>

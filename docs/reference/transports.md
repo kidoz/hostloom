@@ -13,6 +13,27 @@ registration fails.
 A custom transport registers with
 `UseTransport<TBroker>() where TBroker : class, IRequestBroker`.
 
+## Production configuration
+
+Set `options.RequireProductionSecurity = builder.Environment.IsProduction()` in the
+`AddHostLoom` callback to enforce these checks in a hosted production application.
+The switch defaults to `false`. Keep `IncludeFaultDetails` off. Applications still control
+the messages they deliberately expose through `RemoteFaultException`.
+
+- RabbitMQ requires an `amqps` URI with a non-guest username and a password.
+  Production mode verifies the certificate against the broker hostname. Use a matching DNS
+  name in the URI. Keep `AllowNamedReplyQueues` off. Supply the URI through a secret provider.
+- Kafka requires `SaslSsl` with an explicit PLAIN or SCRAM mechanism and credentials, or
+  `Ssl` with a client certificate and key or a keystore. Keep certificate and hostname
+  verification enabled. Every producer and consumer is checked after `ConfigureClient`
+  runs, including the reply consumer when first created. Keep `AllowAnyReplyTopic` off.
+  List each caller's permitted reply topic in `AllowedReplyTopics`. An empty set denies
+  all reply destinations.
+- In-memory delivery has no network connection. Custom transports enforce their own policy.
+
+These checks validate local configuration. Configure broker permissions separately and verify
+the actual TLS connections and reply permissions in your deployment.
+
 ## RabbitMqOptions
 
 | Option | Default | Meaning |

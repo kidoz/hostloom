@@ -44,6 +44,7 @@ public sealed partial class RabbitMqRequestBroker : IRequestBroker, IEventBroker
     internal static readonly TimeSpan ConnectionCloseBound = TimeSpan.FromSeconds(2);
 
     private readonly RabbitMqOptions _options;
+    private readonly bool _requireProductionSecurity;
     private readonly int _maxFrameBytes;
     private readonly RabbitMqQueueNaming _queueNaming;
     private readonly Func<CancellationToken, ValueTask<IConnection>> _connectionFactory;
@@ -102,6 +103,9 @@ public sealed partial class RabbitMqRequestBroker : IRequestBroker, IEventBroker
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
+        _requireProductionSecurity = messagingOptions?.Value.RequireProductionSecurity == true;
+        if (_requireProductionSecurity)
+            ValidateProductionSecurity(_options);
         _maxFrameBytes =
             messagingOptions?.Value.MaxFrameBytes ?? HostLoomOptions.DefaultMaxFrameBytes;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_maxFrameBytes);
@@ -154,6 +158,33 @@ public sealed partial class RabbitMqRequestBroker : IRequestBroker, IEventBroker
 
     /// <summary>The configured client name every measurement of this broker is tagged with.</summary>
     internal string ClientName => _options.ClientProvidedName;
+
+    private static void ValidateProductionSecurity(RabbitMqOptions options)
+    {
+        if (options.AllowNamedReplyQueues)
+            throw new ArgumentException(
+                "Production RabbitMQ requires server-named reply queues.",
+                nameof(options)
+            );
+        if (options.Uri is not { IsAbsoluteUri: true, Scheme: "amqps", Host.Length: > 0 } uri)
+            throw new ArgumentException(
+                "Production RabbitMQ requires an amqps URI.",
+                nameof(options)
+            );
+
+        var credentials = uri.UserInfo.Split(':', 2);
+        var user = Uri.UnescapeDataString(credentials[0]);
+        if (
+            credentials.Length != 2
+            || string.IsNullOrWhiteSpace(user)
+            || user.Equals("guest", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(Uri.UnescapeDataString(credentials[1]))
+        )
+            throw new ArgumentException(
+                "Production RabbitMQ requires explicit non-guest credentials.",
+                nameof(options)
+            );
+    }
 
     /// <summary>
     /// A consumer channel dispatches at most this many deliveries at once, so a value above the
@@ -565,8 +596,15 @@ public sealed partial class RabbitMqRequestBroker : IRequestBroker, IEventBroker
         _declaredTopics[topic] = true;
     }
 
-    private async ValueTask<IConnection> ConnectAsync(CancellationToken cancellationToken)
+    private async ValueTask<IConnection> ConnectAsync(CancellationToken cancellationToken) =>
+        await CreateConnectionFactory()
+            .CreateConnectionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    internal ConnectionFactory CreateConnectionFactory()
     {
+        if (_requireProductionSecurity)
+            ValidateProductionSecurity(_options);
         var factory = new ConnectionFactory
         {
             Uri = _options.Uri,
@@ -576,6 +614,9 @@ public sealed partial class RabbitMqRequestBroker : IRequestBroker, IEventBroker
             // what re-declares the queues and re-registers the consumers after a broker drop.
             TopologyRecoveryEnabled = true,
         };
-        return await factory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // The SDK's amqps URI setter permits a certificate name mismatch. Override it last.
+        if (_requireProductionSecurity)
+            factory.Ssl.AcceptablePolicyErrors = System.Net.Security.SslPolicyErrors.None;
+        return factory;
     }
 }

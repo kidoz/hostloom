@@ -328,8 +328,10 @@ topics to WebSocket clients without SignalR:
 
 ```csharp
 builder.Services
-    .AddHostLoom()
-    .UseRabbitMq()
+    .AddHostLoom(options => options.RequireProductionSecurity = builder.Environment.IsProduction())
+    .UseRabbitMq(options => options.Uri = new Uri(
+        builder.Configuration.GetConnectionString("RabbitMq")
+            ?? throw new InvalidOperationException("Configure the RabbitMq connection.")))
     .AddWebSocketGateway()
     .AddHub("orders", hub =>
     {

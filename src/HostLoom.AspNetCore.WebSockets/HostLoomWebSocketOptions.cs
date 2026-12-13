@@ -22,6 +22,13 @@ public sealed class HostLoomWebSocketOptions
     /// <summary>Fail startup if any route has neither a route policy nor a gateway default.</summary>
     public bool RequireExplicitAuthorization { get; set; }
 
+    /// <summary>
+    /// Custom policies that check the requested key against the caller's permissions.
+    /// Production security accepts these and <see cref="TopicKeyPolicy.SubjectOnly"/> for keyed topics.
+    /// </summary>
+    public ISet<string> KeyAwareAuthorizationPolicies { get; } =
+        new HashSet<string>(StringComparer.Ordinal);
+
     /// <summary>Maximum wait for a request or subscription policy. A timeout denies the operation.</summary>
     public TimeSpan AuthorizationTimeout { get; set; } = TimeSpan.FromSeconds(10);
 

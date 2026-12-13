@@ -4,6 +4,16 @@ namespace HostLoom.Transport.Kafka;
 
 public sealed class KafkaOptions
 {
+    // Carry the host policy to every lazily built client without changing shared options.
+    internal bool RequireProductionSecurity { get; private set; }
+
+    internal KafkaOptions ForProduction()
+    {
+        var copy = (KafkaOptions)MemberwiseClone();
+        copy.RequireProductionSecurity = true;
+        return copy;
+    }
+
     public string BootstrapServers { get; set; } = "localhost:9092";
 
     /// <summary>Stable group prefix shared by instances of the same logical service.</summary>

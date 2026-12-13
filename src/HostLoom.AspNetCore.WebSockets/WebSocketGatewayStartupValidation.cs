@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace HostLoom.AspNetCore.WebSockets;
 
@@ -12,6 +13,7 @@ namespace HostLoom.AspNetCore.WebSockets;
 /// </summary>
 internal sealed class WebSocketGatewayStartupValidation(
     GatewayConfiguration configuration,
+    IOptions<HostLoomOptions> messaging,
     IServiceScopeFactory scopeFactory,
     IServiceProviderIsService services,
     ILogger<WebSocketGatewayStartupValidation> logger
@@ -38,14 +40,47 @@ internal sealed class WebSocketGatewayStartupValidation(
                 topic.Topic
             );
 
-        if (configuration.Options.RequireExplicitAuthorization)
+        var production = messaging.Value.RequireProductionSecurity;
+        if (production)
+        {
+            var options = configuration.Options;
+            if (
+                !options.RequireAuthenticatedUser
+                || options.OriginMode == WebSocketOriginMode.Disabled
+                || options.IncludeRemoteFaultMessages
+            )
+                throw new InvalidOperationException(
+                    "Production WebSockets require authentication, origin validation and sanitized remote faults."
+                );
+
+            foreach (var topic in gateway.Topics.Where(static t => t.Keyed))
+            {
+                var policy = topic.AuthorizationPolicy;
+                if (
+                    string.IsNullOrWhiteSpace(policy)
+                    || policy.Equals(
+                        WebSocketRoutePolicy.AnyAuthenticatedUser,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                    || (
+                        policy != TopicKeyPolicy.SubjectOnly
+                        && !options.KeyAwareAuthorizationPolicies.Contains(policy)
+                    )
+                )
+                    throw new InvalidOperationException(
+                        $"Keyed WebSocket topic '{topic.Topic}' requires TopicKeyPolicy.SubjectOnly or a policy listed in KeyAwareAuthorizationPolicies."
+                    );
+            }
+        }
+
+        if (production || configuration.Options.RequireExplicitAuthorization)
         {
             var missingPolicies = gateway
-                .Requests.Where(static r => r.AuthorizationPolicy is null)
+                .Requests.Where(static r => string.IsNullOrWhiteSpace(r.AuthorizationPolicy))
                 .Select(static r => r.Operation)
                 .Concat(
                     gateway
-                        .Topics.Where(static t => t.AuthorizationPolicy is null)
+                        .Topics.Where(static t => string.IsNullOrWhiteSpace(t.AuthorizationPolicy))
                         .Select(static t => t.Topic)
                 )
                 .ToArray();

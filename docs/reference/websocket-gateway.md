@@ -31,7 +31,16 @@ An explicit route policy takes precedence. With `RequireExplicitAuthorization = 
 startup rejects any route without an effective policy. In the default mode, a keyed topic
 without a policy emits startup warning 4113. Use `TopicKeyPolicy.SubjectOnly` for per-user keys
 or register a policy that checks the requested key. Specify `WebSocketRoutePolicy.AnyAuthenticatedUser`
-when every authenticated caller may access the route and all of its keys.
+for unrestricted routes outside production mode.
+
+`HostLoomOptions.RequireProductionSecurity` enables strict route checks and requires an
+authenticated user, origin validation and sanitized remote faults. Keyed topics must use
+`TopicKeyPolicy.SubjectOnly` or a custom policy listed in `KeyAwareAuthorizationPolicies`.
+For a tenant key, register the ASP.NET Core policy, check `WebSocketTopicResource.Key` against
+the caller's tenant permissions, then add its name to that set. Test a denied cross-tenant
+subscription. The gateway can verify policy registration, but only your application can
+verify the policy's logic. `AnyAuthenticatedUser` is never sufficient for a keyed topic in
+production mode.
 
 ```csharp
 HostLoomWebSocketBuilder AddWebSocketGateway(this HostLoomBuilder hostLoom,

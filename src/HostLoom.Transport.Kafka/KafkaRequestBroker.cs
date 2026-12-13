@@ -103,7 +103,10 @@ public sealed class KafkaRequestBroker : IRequestBroker, IEventBroker, IBrokerHe
     {
         ArgumentNullException.ThrowIfNull(options);
         _logger = logger ?? NullLogger<KafkaRequestBroker>.Instance;
-        _options = options.Value;
+        _options =
+            messagingOptions?.Value.RequireProductionSecurity == true
+                ? options.Value.ForProduction()
+                : options.Value;
         _maxFrameBytes =
             messagingOptions?.Value.MaxFrameBytes ?? HostLoomOptions.DefaultMaxFrameBytes;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_maxFrameBytes);
@@ -713,6 +716,11 @@ public sealed class KafkaRequestBroker : IRequestBroker, IEventBroker, IBrokerHe
     /// </summary>
     internal static void ValidateSecurity(KafkaOptions options)
     {
+        if (options.RequireProductionSecurity && options.AllowAnyReplyTopic)
+            throw new ArgumentException(
+                "Production Kafka requires an explicit reply topic allowlist.",
+                nameof(options)
+            );
         var hasCredentials =
             !string.IsNullOrEmpty(options.SaslUsername)
             || !string.IsNullOrEmpty(options.SaslPassword)
@@ -756,6 +764,52 @@ public sealed class KafkaRequestBroker : IRequestBroker, IEventBroker, IBrokerHe
         }
 
         options.ConfigureClient?.Invoke(config);
+        if (options.RequireProductionSecurity)
+            ValidateProductionClient(config);
+    }
+
+    // Validate the final configuration after application overrides on every client, including replies.
+    private static void ValidateProductionClient(ClientConfig config)
+    {
+        if (
+            config.EnableSslCertificateVerification == false
+            || config.SslEndpointIdentificationAlgorithm == SslEndpointIdentificationAlgorithm.None
+        )
+            throw new ArgumentException(
+                "Production Kafka requires certificate and hostname verification.",
+                nameof(config)
+            );
+
+        config.EnableSslCertificateVerification = true;
+        config.SslEndpointIdentificationAlgorithm = SslEndpointIdentificationAlgorithm.Https;
+        var sasl =
+            config.SecurityProtocol == SecurityProtocol.SaslSsl
+            && config.SaslMechanism
+                is SaslMechanism.Plain
+                    or SaslMechanism.ScramSha256
+                    or SaslMechanism.ScramSha512
+            && !string.IsNullOrWhiteSpace(config.SaslUsername)
+            && !string.IsNullOrWhiteSpace(config.SaslPassword);
+        var mutualTls =
+            config.SecurityProtocol == SecurityProtocol.Ssl
+            && (
+                !string.IsNullOrWhiteSpace(config.SslKeystoreLocation)
+                || (
+                    (
+                        !string.IsNullOrWhiteSpace(config.SslCertificateLocation)
+                        || !string.IsNullOrWhiteSpace(config.SslCertificatePem)
+                    )
+                    && (
+                        !string.IsNullOrWhiteSpace(config.SslKeyLocation)
+                        || !string.IsNullOrWhiteSpace(config.SslKeyPem)
+                    )
+                )
+            );
+        if (!sasl && !mutualTls)
+            throw new ArgumentException(
+                "Production Kafka requires SASL over TLS with PLAIN or SCRAM credentials, or TLS with a client certificate and key.",
+                nameof(config)
+            );
     }
 
     /// <summary>
