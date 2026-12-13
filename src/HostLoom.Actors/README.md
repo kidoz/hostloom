@@ -332,6 +332,11 @@ compares `AskAsync` latency and managed allocations under contention.
 Read the reply percentiles alongside the refusal rate. A full mailbox can
 reject most requests while the successful ones still have a low median.
 
+The [sustained send benchmark](../../benchmarks/HostLoom.Benchmarks/ActorTell.md)
+measures `TryTell` without producer delays. Compare completed turns per
+second with full-mailbox refusals. A loop can make many attempts while
+very little work reaches the actor.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder

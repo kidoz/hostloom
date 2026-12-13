@@ -33,6 +33,13 @@ individual request latency percentiles, process-wide managed allocations
 and full-mailbox refusals. [Run A](ActorAsk-2026-12-13-a.csv) ·
 [Run B](ActorAsk-2026-12-13-b.csv)
 
+### Sustained sends
+
+The [unpaced tell benchmark](ActorTell.md) varies producer count, actor
+count and mailbox capacity. It tracks offers, admissions, refusals and
+completed turns. Completion throughput includes the final drain. Run it
+with `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tell`.
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`
