@@ -6,6 +6,11 @@
     <ProjectReference Include="../HostLoom.TestSupport/HostLoom.TestSupport.csproj" />
     <Compile Include="../../benchmarks/HostLoom.Benchmarks/CatalogRefreshWorkers.cs" Link="Examples/CatalogRefreshWorkers.cs" />
     <Compile Include="../../examples/HostLoom.Examples.Actors/RegionalCatalog*.cs" Link="Examples/%(Filename)%(Extension)" />
+    <None Include="../../benchmarks/worker-monitor/hosted-schedule.json;
+                   ../../benchmarks/worker-monitor/hosted-scan-2ms.json;
+                   ../../benchmarks/worker-monitor/hosted-scan-3250ms.json;
+                   ../../benchmarks/worker-monitor/hosted-yield-3250ms.json"
+          Link="worker-monitor/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup>
     <NoWarn>$(NoWarn);HLMEXP001</NoWarn>

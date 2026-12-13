@@ -78,8 +78,9 @@ actor and phase.
 The [offline replay](../worker-monitor/README.md) shows how a slow
 notification delays later workers in a registry scan. It validates
 snapshot changes and reports time to notification completion from both
-poll start and worker observation. The synthetic example illustrates
-the serial baseline before any actor comparison.
+poll start and worker observation. The [per-worker dispatch tests](../worker-monitor/README.md#bounded-per-worker-dispatch)
+use the same source schedule to check progress under a held send,
+mailbox refusal and drain.
 
 ### Turn tracing
 

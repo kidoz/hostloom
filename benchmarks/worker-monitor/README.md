@@ -156,6 +156,68 @@ first sighting of a change, its outcome remains `unknown` with reason
 `missing_source`. The bounded recorder omits source times, so its exports
 alone cannot establish which changes were skipped.
 
+## Bounded per-worker dispatch
+
+The [dispatch tests](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.cs)
+drive a test scanner with the same [six timer ticks and five changes](hosted-schedule.json).
+Each worker has a separate local actor. The scanner reads the latest
+snapshot at each tick and calls `TryTell` for changes. It records admission
+immediately. A separate signal from the handler records completion of the
+simulated notification.
+
+Run the three recorded serial checks and four actor cases from the repository root.
+
+```sh
+dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
+  --configuration Release -- --filter-class '*WorkerMonitorDispatchTests'
+```
+
+With the first worker held across ticks 2, 3 and 4, both serial controls
+ran four polls and missed `w2` at `s2`. On the original schedule both
+actor cases scanned all six ticks. Worker `w2` completed `s1`, `s2` and
+`s3` in order **before** the test released `w1` at 4,252 ms on the
+virtual clock. It completed `s4` after release.
+
+| Actor case | Offers | Accepted | Full | Completed at drain |
+| --- | ---: | ---: | ---: | ---: |
+| Capacity 3, hold only `w1` | 5 | 5 | 0 | 5 |
+| Capacity 1, also hold `w2` through tick 3 | 6 | 5 | 1 | 5 |
+
+Capacity counts queued messages per worker. In the second case, `w2`
+was handling `s1` with `s2` queued when its mailbox refused `s3`.
+The scanner remembers the last **accepted** snapshot. After releasing
+`w2` and waiting for `s2` to complete, the test advanced to tick 4.
+The scanner saw `s3` again and admitted it.
+
+### When a newer snapshot replaces a refused change
+
+Two more cases move only the source time of `w2`'s `s4` from 4,500 ms to
+3,500 ms in memory. Both hold `w1` through tick 4 and `w2` through tick 3.
+The scanner made 12 observations across the two workers and saw all five
+distinct changes in each case. The counts below cover both workers.
+
+| Capacity per worker | Offers | Full | Superseded before admission | Accepted | Completed at drain |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5 | 1 | 1 | 4 | 4 |
+| 2 | 5 | 0 | 0 | 5 | 5 |
+
+With capacity one, tick 3 saw `s3` but the mailbox was full. By tick 4,
+`s4` had replaced `s3` in the registry. The refusal and supersession refer
+to the same change. The worker completed `s1`, `s2`, `s4` in order.
+With capacity two, the mailbox held both `s2` and `s3` while `s1` was
+running. The worker completed all four versions in order. In both cases
+`s4` completed before `w1` was released. All admitted work drained with
+zero discards.
+
+**Retrying the current snapshot can skip an observed transition.**
+The extra queue space covered this particular burst. A consumer that
+requires every transition needs a way to retain or replay refused changes.
+
+The tests use real bounded mailboxes, controlled handler gates and a
+manually advanced clock. They check ordering and progress. They do not
+measure production latency, exercise a live registry or verify client
+receipt. The held serial controls come from the recorded hosted service.
+
 ## Heartbeats in the dashboard's in-memory registry
 
 The hosted monitor at `a568f65` also ran with the dashboard's own
