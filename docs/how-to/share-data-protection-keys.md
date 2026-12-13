@@ -17,10 +17,16 @@ builder.Services.AddHostLoomDataProtection(
     applicationName: "catalog-web",
     redisKey: "catalog:production:data-protection",
     keyEncryptionCertificate: certificate,
-    redisProfile: "catalog",
+    redisProfile: "catalog-keys",
     configureRedis: options =>
-        options.Configuration = builder.Configuration.GetConnectionString("Redis"));
+        options.Configuration = builder.Configuration.GetConnectionString("KeyRingRedis"));
 ```
+
+In production, give `KeyRingRedis` a dedicated Redis identity and restrict it to the ring key
+and required operations. Deny cache identities access to that key, including writes and deletion.
+A profile name alone grants no isolation. Even with XML encryption, a writer can alter the
+ring. Verify the permissions with both identities in a disposable environment.
+[Microsoft Data Protection guidance](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview?view=aspnetcore-10.0)
 
 If a cache, lock or rate limiter already configures the same Redis profile, omit
 `configureRedis`. Omitting `redisProfile` selects the default connection. The supplied
