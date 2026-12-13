@@ -1,0 +1,55 @@
+--- ActorCell.cs
++++ ActorCell.cs
+@@ -190,6 +190,15 @@
+     {
+         var parent = ActorTrace.CaptureParent();
++        var sample = Probe.SampleStart();
++        long entered;
++        ActorAdmission outcome;
+         lock (_gate)
+-            return Admit(new(message, _clock.GetTimestamp(), null, TraceForAdmission(parent)));
++        {
++            entered = _clock.GetTimestamp();
++            outcome = Admit(new(message, entered, null, TraceForAdmission(parent)));
++        }
++        if (sample != 0)
++            Probe.Admission(entered - sample);
++        return outcome;
+     }
+
+@@ -428,5 +437,8 @@
+     {
+         if (Volatile.Read(ref _idle) is not null)
++        {
++            Probe.Current.Signal();
+             Interlocked.Exchange(ref _idle, null)?.TrySetResult();
++        }
+     }
+
+@@ -443,6 +455,9 @@
+             Func<TMessage>? notification;
+             Task? wait = null;
++            var entering = Stopwatch.GetTimestamp();
++            long entered;
+             lock (_gate)
+             {
++                entered = Stopwatch.GetTimestamp();
+                 if (_sibling?.RestartReason is { } reason)
+                     return (reason, false, ReplaceStoppingToken());
+@@ -472,6 +487,8 @@
+             {
+                 await wait.ConfigureAwait(false);
++                Probe.Current.Resumed();
+                 continue;
+             }
++            Probe.Current.Dequeued(entered - entering);
+             var started = _clock.GetTimestamp();
+             try
+@@ -515,5 +532,7 @@
+             {
+                 batch = 0;
++                var yielding = Stopwatch.GetTimestamp();
+                 await Task.Yield();
++                Probe.Current.Yielded(yielding);
+             }
+         }

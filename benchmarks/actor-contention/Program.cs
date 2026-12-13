@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+using HostLoom.Actors;
+
+namespace HostLoom.Benchmarks;
+
+internal static class Program
+{
+    private const int Capacity = 64;
+    private const int Count = 1_000_000;
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+    private static readonly long Duration = Stopwatch.Frequency / 2;
+
+    private readonly record struct Turn(int Id, long Finished);
+
+    private sealed class Reader : IActor<int, int>
+    {
+        internal Turn[] Turns { get; } = new Turn[Count + 1];
+        internal int Completed { get; private set; }
+
+        public ValueTask<int> ReceiveAsync(int message, CancellationToken stopping)
+        {
+            Turns[Completed++] = new Turn(message, Stopwatch.GetTimestamp());
+            return ValueTask.FromResult(message);
+        }
+    }
+
+    [SuppressMessage("Globalization", "CA1303", Justification = "Invariant benchmark CSV header.")]
+    public static async Task Main(string[] args)
+    {
+        if (args is not ["control" or "profile"])
+            throw new ArgumentException("Expected control or profile.", nameof(args));
+        Console.WriteLine(
+            FormattableString.Invariant(
+                $"# {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}, CPUs={Environment.ProcessorCount}, server_gc={System.Runtime.GCSettings.IsServerGC}"
+            )
+        );
+        Console.WriteLine(
+            "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us,gate_us,wake_us,yield_us,admission_samples,admission_p99_us,dequeue_p99_us,wakes,wake_p99_us,yields,yield_p99_us"
+        );
+        for (var trial = 0; trial <= 6; trial++)
+        {
+            await MeasureAsync(args[0], trial, trial % 2 == 0 ? 1 : 8).ConfigureAwait(false);
+            await MeasureAsync(args[0], trial, trial % 2 == 0 ? 8 : 1).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task MeasureAsync(string mode, int trial, int producers)
+    {
+        var reader = new Reader();
+        var probe = new Probe(Count + 1);
+        Probe.Current = probe;
+        var outcomes = new long[Count];
+        // Touch all recording buffers before the timed interval in both builds.
+        Array.Fill(reader.Turns, new Turn(-2, 0));
+        Array.Fill(probe.Timings, new Probe.Timing(-1, 0, 0));
+        Array.Fill(outcomes, -2L);
+        var system = new ActorSystem(1, Capacity, Bound);
+        await using var lifetime = system.ConfigureAwait(false);
+        var sender = system.Spawn<int, int>(() => reader).Ref;
+        if (await sender.AskAsync(-1, Bound).ConfigureAwait(false) != -1)
+            throw new InvalidOperationException("Unexpected warm-up reply.");
+
+        long start = 0;
+        using var barrier = new Barrier(
+            producers,
+            _ => start = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 50
+        );
+        List<long> Produce(int index)
+        {
+            var samples = Probe.PrepareProducer(Count / producers);
+            if (!barrier.SignalAndWait(Bound))
+                throw new TimeoutException("Producers did not reach the start barrier.");
+            for (var id = index; id < Count; id += producers)
+            {
+                var due = start + id * Duration / Count;
+                var expires = start + (id + 1) * Duration / Count;
+                long now;
+                do
+                {
+                    now = Stopwatch.GetTimestamp();
+                } while (now < due);
+                // As in the overload replay, leave expired arrivals unattempted.
+                if (now >= expires)
+                    continue;
+                outcomes[id] = sender.TryTell(id) switch
+                {
+                    ActorAdmission.Accepted => Stopwatch.GetTimestamp(),
+                    ActorAdmission.Full => -1,
+                    _ => throw new InvalidOperationException("Admission closed during replay."),
+                };
+            }
+            return samples;
+        }
+
+        var tasks = new Task<List<long>>[producers];
+        for (var i = 0; i < tasks.Length; i++)
+        {
+            var index = i;
+            tasks[i] = Task.Factory.StartNew(
+                () => Produce(index),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default
+            );
+        }
+        var admissions = await Task.WhenAll(tasks).ConfigureAwait(false);
+        await system.StopAsync().ConfigureAwait(false);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        var accepted = outcomes.Count(value => value > 0);
+        var full = outcomes.Count(value => value == -1);
+        var offered = accepted + full;
+        var completed = reader.Completed - 1;
+        var profile = mode == "profile";
+        if (
+            accepted == 0
+            || completed != accepted
+            || reader.Turns[0].Id != -1
+            || probe.Recorded != (profile ? reader.Completed : 0)
+            || system.Snapshot != new ActorSnapshot(0, 0, 0, full, 0, 0, 0, 0)
+        )
+            throw new InvalidOperationException(
+                $"Drain or probe counts disagree. {system.Snapshot}"
+            );
+
+        var busy = 0;
+        var gaps = 0;
+        long longest = 0,
+            total = 0,
+            gate = 0,
+            wake = 0,
+            yieldTicks = 0;
+        for (var i = 1; i <= completed; i++)
+        {
+            var turn = reader.Turns[i];
+            var acknowledged = outcomes[turn.Id];
+            if (acknowledged <= 0)
+                throw new InvalidOperationException("Duplicate or unadmitted message.");
+            outcomes[turn.Id] = 0;
+            var previous = reader.Turns[i - 1].Finished;
+            if (i == 1 || acknowledged > previous)
+                continue;
+            busy++;
+            var gap = turn.Finished - previous;
+            longest = Math.Max(longest, gap);
+            if (gap < Stopwatch.Frequency / 100_000)
+                continue;
+            gaps++;
+            total += gap;
+            if (!profile)
+                continue;
+            var timing = probe.Timings[i];
+            if (
+                timing.Gate < 0
+                || timing.Wake < 0
+                || timing.Yield < 0
+                || timing.Gate + timing.Wake + timing.Yield > gap
+            )
+                throw new InvalidOperationException("Invalid timing attribution.");
+            gate += timing.Gate;
+            wake += timing.Wake;
+            yieldTicks += timing.Yield;
+        }
+
+        if (trial == 0)
+            return;
+        var row = FormattableString.Invariant(
+            $"{mode},{trial},{producers},{Count},{Count - offered},{offered},{accepted},{full},{completed},{elapsed.TotalMilliseconds:F4},{offered * 2},{completed / elapsed.TotalSeconds:F0},{100d * full / offered:F4},{busy},{Us(longest):F3},{gaps},{Us(total):F3}"
+        );
+        if (profile)
+        {
+            var timings = probe.Timings.Skip(1).Take(completed).ToArray();
+            var sampled = admissions.SelectMany(a => a).ToArray();
+            var wakes = timings.Where(t => t.Wake > 0).Select(t => t.Wake).ToArray();
+            var yields = timings.Where(t => t.Yield > 0).Select(t => t.Yield).ToArray();
+            row += FormattableString.Invariant(
+                $",{Us(gate):F3},{Us(wake):F3},{Us(yieldTicks):F3},{sampled.Length},{P99(sampled):F3},{P99(timings.Select(t => t.Gate)):F3},{wakes.Length},{P99(wakes):F3},{yields.Length},{P99(yields):F3}"
+            );
+        }
+        else
+            row += ",,,,,,,,,,";
+        Console.WriteLine(row);
+    }
+
+    private static double Us(long ticks) => ticks * 1_000_000d / Stopwatch.Frequency;
+
+    private static double? P99(IEnumerable<long> values)
+    {
+        var sorted = values.Order().ToArray();
+        return sorted.Length == 0 ? null : Us(sorted[(int)Math.Ceiling(sorted.Length * .99) - 1]);
+    }
+}

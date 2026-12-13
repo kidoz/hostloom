@@ -48,6 +48,11 @@ missed send times from full-mailbox refusals and measures queue delay,
 gaps between completions and recovery. Run it with
 `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-overload`.
 
+The [single-mailbox contention profile](../actor-contention/README.md)
+compares one and eight producers at matched offer rates. It builds two
+isolated copies of the actor kernel to measure the cost of timing lock
+entry and reader scheduling.
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`

@@ -16,8 +16,9 @@ The mailbox refused 0.05% and 23.40% of those calls respectively.
 The producer count changes both contention and scheduling. The
 [mailbox](../../src/HostLoom.Actors/ActorCell.cs) uses the same lock for
 admission and dequeue. These measurements do not identify which callers
-held the lock or when the reader was runnable. Separate profiling is
-needed before attributing the gaps to the lock or changing the kernel.
+held the lock or when the reader was runnable. A separate
+[contention profile](../actor-contention/README.md) measures how much
+of each long gap the reader spent entering the lock or resuming after a yield.
 
 ## Recovery after the peak
 

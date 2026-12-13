@@ -342,6 +342,12 @@ applies the same arrival schedule to one and eight producers sharing a
 single mailbox. It tracks missed sends separately from `Full` and measures
 how long previously accepted work takes to finish after the rate drops.
 
+The [contention profile](../../benchmarks/actor-contention/README.md)
+compares the same mailbox at similar actual offer rates. With eight
+producers, the reader spent most of the time in long gaps between queued
+turns entering the dequeue lock. This interval includes any time the
+operating system suspended the reader. The probes also affected throughput.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder
