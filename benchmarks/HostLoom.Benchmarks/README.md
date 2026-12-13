@@ -65,6 +65,14 @@ The [timely entry comparison](../actor-contention/yield/Timely.md)
 counts every scheduled send, separating late entries, missed arrivals
 and full-mailbox refusals across nine time cutoffs.
 
+### Independent actors under load
+
+The [isolation replay](../actor-contention/isolation/README.md) measures
+one low-rate actor alone, beside a burst on a second mailbox and beside
+the same burst with a slow asynchronous turn. It reports scheduled
+sends, admissions, refusals, missed sends and handler entry delay by
+actor and phase.
+
 ### Turn tracing
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-tracing`

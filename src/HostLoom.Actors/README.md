@@ -361,6 +361,13 @@ When evaluating a deadline, count [timely entries per scheduled send](../../benc
 alongside the latency of admitted messages. Missed arrivals and refusals
 never reach the handler.
 
+In the [isolation replay](../../benchmarks/actor-contention/isolation/README.md),
+a low-rate actor kept processing messages while a second actor awaited a
+50 ms delay. A burst on the second mailbox still raised the first actor's
+p99 entry delay in 22 of 24 matched trials without the wait and 21 of 24
+with it. Separate mailboxes share process resources. Measure end-to-end
+delay under the expected load before relying on a freshness target.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder

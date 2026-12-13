@@ -19,7 +19,7 @@ for mode in "${modes[@]}"; do
     cp Directory.Build.props Directory.Build.targets Directory.Packages.props "$root/$mode/"
     cp src/Experimental.props "$src/"
     cp src/HostLoom.Actors/{*.cs,*.csproj,packages.lock.json} "$project/"
-    cp "$bench"/{Program,Probe}.cs "$bench/ownership/Ownership.cs" "$project/"
+    cp "$bench"/{Program,Probe,Isolation}.cs "$bench/ownership/Ownership.cs" "$project/"
     if [[ "$mode" == profile ]]; then
         patch -F 0 -d "$project" -p0 < "$bench/$probe" >&2
     fi

@@ -21,15 +21,15 @@ sample_load() {
 }
 
 for run in "$@"; do
-    [[ "$run" =~ ^(profile|control|yield)-[a-z]$ && ! -e "$root/$run.csv" ]] || {
+    [[ "$run" =~ ^(profile|control|yield|isolation)-[a-z]$ && ! -e "$root/$run.csv" ]] || {
         echo "Expected a new process name such as control-a" >&2
         exit 1
     }
     mode=${run%-*}
     args=("$mode" ownership)
-    if [[ "$mode" == yield ]]; then
+    if [[ "$mode" == yield || "$mode" == isolation ]]; then
+        args=("$mode")
         mode=control
-        args=(yield)
     fi
     ready=0
     for ((i=0;i<100;i++)); do

@@ -5,7 +5,7 @@ using HostLoom.Actors;
 
 namespace HostLoom.Benchmarks;
 
-internal static class Program
+internal static partial class Program
 {
     private const int Capacity = 64;
     private const int Count = 1_000_000;
@@ -32,10 +32,13 @@ internal static class Program
     {
         if (
             args
-            is not (["control" or "profile" or "yield"] or ["control" or "profile", "ownership"])
+            is not (
+                ["control" or "profile" or "yield" or "isolation"]
+                or ["control" or "profile", "ownership"]
+            )
         )
             throw new ArgumentException(
-                "Expected yield, or control or profile optionally followed by ownership.",
+                "Expected isolation, yield, or control or profile optionally followed by ownership.",
                 nameof(args)
             );
         var ownership = args.Length == 2;
@@ -46,6 +49,11 @@ internal static class Program
                 $"# {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}, CPUs={Environment.ProcessorCount}, server_gc={System.Runtime.GCSettings.IsServerGC}"
             )
         );
+        if (args[0] == "isolation")
+        {
+            await RunIsolationAsync().ConfigureAwait(false);
+            return;
+        }
         const string header =
             "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us";
         if (args[0] == "yield")
