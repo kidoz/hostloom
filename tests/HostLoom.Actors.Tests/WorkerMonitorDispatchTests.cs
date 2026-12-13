@@ -159,18 +159,24 @@ public sealed partial class WorkerMonitorDispatchTests
 
     private sealed class Dispatch
     {
-        private readonly Dictionary<string, string> _admitted = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (Worker Target, string Snapshot)> _admitted = new(
+            StringComparer.Ordinal
+        );
 
-        internal void Observe(long tick, Change change, Func<Change, ActorAdmission> offer)
+        internal void Observe(long tick, Change change, Worker target)
         {
             Observations.Add(change);
-            if (_admitted.GetValueOrDefault(change.Worker) == change.Snapshot)
+            // A replacement may need the same snapshot its predecessor admitted and discarded.
+            if (
+                _admitted.TryGetValue(change.Worker, out var last)
+                && ReferenceEquals(last.Target, target)
+                && last.Snapshot == change.Snapshot
+            )
                 return;
-            var result = offer(change);
+            var result = target.Offer(change);
             Offers.Add(new Offer(tick, change, result));
-            // Only a refusal leaves the current snapshot eligible at the next scan.
             if (result == ActorAdmission.Accepted)
-                _admitted[change.Worker] = change.Snapshot;
+                _admitted[change.Worker] = (target, change.Snapshot);
         }
 
         internal List<Change> Observations { get; } = [];
@@ -377,8 +383,8 @@ public sealed partial class WorkerMonitorDispatchTests
         );
         if (!holdSecond)
             other.Release();
-        var first = workers.Start(slow).Offer;
-        var second = workers.Start(other).Offer;
+        var first = workers.Start(slow);
+        var second = workers.Start(other);
 
         void AdvanceTo(long microseconds) =>
             workers.Clock.Advance(
@@ -393,11 +399,11 @@ public sealed partial class WorkerMonitorDispatchTests
             OfferCurrent("w1", first);
             OfferCurrent("w2", second);
 
-            void OfferCurrent(string worker, Func<Change, ActorAdmission> offer)
+            void OfferCurrent(string worker, Worker target)
             {
                 workers.Clock.Advance(TimeSpan.FromMilliseconds(1)); // registry read
                 var change = schedule.Changes.Last(c => c.Worker == worker && c.SourceUs <= tick);
-                run.Observe(tick, change, offer);
+                run.Observe(tick, change, target);
             }
         }
 

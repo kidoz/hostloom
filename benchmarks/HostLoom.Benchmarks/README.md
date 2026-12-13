@@ -83,6 +83,8 @@ compare local actors with bounded channels on the same source schedule.
 They check progress under a held send, queue refusal and shutdown drain.
 The [failure checks](../worker-monitor/README.md#notification-failures-and-handler-faults)
 show how a handler fault affects queued updates and subsequent admission.
+The [replacement checks](../worker-monitor/README.md#replacing-a-failed-worker)
+cover a discarded snapshot that stays current and one overtaken by a newer version.
 
 ### Turn tracing
 

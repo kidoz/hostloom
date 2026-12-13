@@ -168,7 +168,7 @@ the same handler used by the actor. A separate signal from the handler
 records completion of the simulated notification.
 
 Run the three recorded serial checks, four paired cases, two shutdown
-checks and five failure checks from the repository root.
+checks, five failure checks and four recovery checks from the repository root.
 
 ```sh
 dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
@@ -268,6 +268,33 @@ Without that cleanup, the failed reader left a writable channel. The test
 closed the writer and recovered both stranded entries for inspection.
 Neither entry ran. An application that needs recovery must also decide how
 to reconcile a possibly partial effect of `s1` and the unstarted `s2`.
+
+### Replacing a failed worker
+
+The [recovery tests](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.Recovery.cs)
+model an owner replacing a failed actor or channel reader. Worker `w2`
+recorded a simulated external effect for `s1` and then threw. The owner
+observed the fault and the discard of queued `s2` before starting a new
+worker. The old reference rejected offers both before and after replacement.
+Worker `w1` completed its own update during recovery.
+
+The scanner remembers which worker instance accepted each snapshot.
+When the instance changes, the scanner reads the current state from the
+[source schedule](hosted-schedule.json) and offers it even if the previous
+instance accepted the same version. Unchanged peers keep their history.
+Both implementations produced the same completion order.
+
+| Fresh read on the virtual clock | Current state | Versions completed by the replacement |
+| --- | --- | --- |
+| 2,100 ms | `s2` | `s2`, `s3`, `s4` |
+| 2,900 ms | `s3` | `s3`, `s4` |
+
+The source changed to `s3` at 2,500 ms. In the later case, the replacement
+skipped the discarded `s2`. Both runs reached `s4` and drained accepted
+updates in order. **A fresh read restores the latest state but can miss
+intermediate transitions.** The tests deliberately leave the effect of
+`s1` in place. A real owner would need independent evidence of that
+effect before deciding whether to retry it.
 
 ## Heartbeats in the dashboard's in-memory registry
 

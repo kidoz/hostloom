@@ -43,7 +43,7 @@ public sealed partial class WorkerMonitorDispatchTests
         void Scan(int index)
         {
             var tick = schedule.TicksUs[index];
-            run.Observe(tick, changes.Last(c => c.SourceUs <= tick), worker.Offer);
+            run.Observe(tick, changes.Last(c => c.SourceUs <= tick), worker);
         }
 
         try
