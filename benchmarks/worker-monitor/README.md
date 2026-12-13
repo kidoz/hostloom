@@ -167,7 +167,7 @@ report admission immediately. Each channel has one reader that awaits
 the same handler used by the actor. A separate signal from the handler
 records completion of the simulated notification.
 
-Run all 26 dispatch checks from the repository root.
+Run all 32 dispatch checks from the repository root.
 
 ```sh
 dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
@@ -343,6 +343,25 @@ because the scanner consults current state after the drain. The stale
 reference stayed closed even while the new handler was running. These
 checks cover successful drains under controlled holds. They provide no
 deadline for a stalled handler.
+
+### Fault during worker drain
+
+The [same tests](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.Drain.cs)
+also simulate a send that takes effect before the handler throws. The
+sender cannot tell whether `s1` took effect. On both paths, the owner
+observes the original failure, accounts for the discard of queued `s2`
+and records `s1` as uncertain before releasing the worker key.
+
+A stale read at 4,050 ms returns `s1` again. The scanner makes no offer
+and creates no replacement. A fresh read at 4,100 ms starts a replacement
+with `s3`, followed by `s4`. Waiting until 4,900 ms yields only `s4`.
+The old reference stays closed. If shutdown starts while `s1` is still
+held, it waits for the handler and reports the failure without starting
+a replacement.
+
+The test scanner remembers the exact worker, snapshot and source timestamp
+in memory. An application must decide how to reconcile uncertain sends
+with its destination, especially across a process restart.
 
 ## Heartbeats in the dashboard's in-memory registry
 

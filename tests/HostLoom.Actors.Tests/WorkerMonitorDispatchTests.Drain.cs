@@ -7,16 +7,23 @@ namespace HostLoom.Tests;
 public sealed partial class WorkerMonitorDispatchTests
 {
     [Theory]
-    [InlineData(true, 4_100_000L, "s3")]
-    [InlineData(false, 4_100_000L, "s3")]
-    [InlineData(true, 4_900_000L, "s4")]
-    [InlineData(false, 4_900_000L, "s4")]
-    [InlineData(true, null, null)]
-    [InlineData(false, null, null)]
+    [InlineData(true, 4_100_000L, "s3", false)]
+    [InlineData(false, 4_100_000L, "s3", false)]
+    [InlineData(true, 4_900_000L, "s4", false)]
+    [InlineData(false, 4_900_000L, "s4", false)]
+    [InlineData(true, null, null, false)]
+    [InlineData(false, null, null, false)]
+    [InlineData(true, 4_100_000L, "s3", true)]
+    [InlineData(false, 4_100_000L, "s3", true)]
+    [InlineData(true, 4_900_000L, "s4", true)]
+    [InlineData(false, 4_900_000L, "s4", true)]
+    [InlineData(true, null, null, true)]
+    [InlineData(false, null, null, true)]
     public async Task ReturningWorkerWaitsForDrainAndAFreshScan(
         bool useActors,
         long? nextReadUs,
-        string? expectedFirst
+        string? expectedFirst,
+        bool fault
     )
     {
         var schedule = await ReadScheduleAsync();
@@ -24,10 +31,17 @@ public sealed partial class WorkerMonitorDispatchTests
         var initial = schedule.Changes.Single(c => c.Worker == "w1");
         var update = new Change("w1", "s2", 2_900_000);
         await using var workers = new Workers(useActors, capacity: 2);
-        var run = new Dispatch();
+        var cause = new InvalidOperationException();
+        var effects = new ConcurrentQueue<Change>();
         var completed = new ConcurrentQueue<Change>();
         bool Send(Change change)
         {
+            if (fault && change == changes[0])
+            {
+                // The remote effect happened, but its acknowledgement never arrived.
+                effects.Enqueue(change);
+                throw cause;
+            }
             completed.Enqueue(change);
             return true;
         }
@@ -35,6 +49,16 @@ public sealed partial class WorkerMonitorDispatchTests
         var original = new ActorTestProbe<Change, bool>(2, Bound, Send);
         var returning = new ActorTestProbe<Change, bool>(2, Bound, Send);
         var old = workers.Start(original);
+        var run = new Dispatch(
+            (key, error) =>
+            {
+                Assert.True(fault);
+                Assert.Equal("w2", key);
+                Assert.Same(cause, workers.AccountForFailure(old, changes[1], error));
+                Assert.Equal(0, workers.Queued);
+                return Assert.Single(original.Entries);
+            }
+        );
         Worker? replacement = null;
         var peerProgress = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -60,11 +84,12 @@ public sealed partial class WorkerMonitorDispatchTests
             if (!removed)
                 return old;
             // Assert at creation, before the new worker can handle even its first turn.
-            Assert.True(old.Completion.IsCompletedSuccessfully);
+            Assert.True(old.Completion.IsCompleted);
+            Assert.Equal(fault, old.Completion.IsFaulted);
             return replacement ??= workers.Start(returning);
         }
 
-        string[] Scan(long timeUs, bool present = true)
+        string[] Scan(long timeUs, bool present = true, Change? stale = null)
         {
             workers.Clock.Advance(
                 TimeSpan.FromMicroseconds(timeUs) - workers.Clock.GetElapsedTime(0)
@@ -73,8 +98,10 @@ public sealed partial class WorkerMonitorDispatchTests
 
             IEnumerable<Change> Read()
             {
+                if (stale is not null)
+                    Assert.Equal(stale, Assert.Single(run.Uncertain));
                 if (present)
-                    yield return changes.Last(c => c.SourceUs <= timeUs);
+                    yield return stale ?? changes.Last(c => c.SourceUs <= timeUs);
                 yield return timeUs >= update.SourceUs ? update : initial;
             }
         }
@@ -112,8 +139,27 @@ public sealed partial class WorkerMonitorDispatchTests
             }
 
             original.Release();
-            await old.Completion.WaitAsync(Bound, Token);
-            Assert.Equal(changes[..2], completed);
+            if (fault)
+            {
+                await Assert
+                    .ThrowsAnyAsync<Exception>(() => old.Completion)
+                    .WaitAsync(Bound, Token);
+                Assert.Empty(completed);
+                if (nextReadUs is null)
+                    run.FinishDrains();
+                else
+                {
+                    // A stale registry read must not retry the uncertain send.
+                    Assert.Empty(Scan(4_050_000, stale: changes[0] with { }));
+                    Assert.Equal(4, run.Offers.Count);
+                }
+                Assert.Equal(changes[0], Assert.Single(run.Uncertain));
+            }
+            else
+            {
+                await old.Completion.WaitAsync(Bound, Token);
+                Assert.Equal(changes[..2], completed);
+            }
             Assert.Null(replacement);
 
             if (nextReadUs is long read)
@@ -139,19 +185,23 @@ public sealed partial class WorkerMonitorDispatchTests
         }
 
         Assert.NotNull(shutdown);
-        await shutdown.WaitAsync(Bound, Token);
+        if (fault && nextReadUs is null)
+            await workers.ObserveShutdownFailureAsync(shutdown, cause);
+        else
+            await shutdown.WaitAsync(Bound, Token);
         Change[] expected = expectedFirst is null
             ? []
             : changes.SkipWhile(c => c.Snapshot != expectedFirst).ToArray();
-        Assert.Equal(changes[..2], original.Entries);
+        Assert.Equal(fault ? changes[..1] : changes[..2], original.Entries);
         Assert.Equal(expected, returning.Entries);
-        Assert.Equal([changes[0], changes[1], .. expected], completed);
+        Assert.Equal(fault ? expected : [changes[0], changes[1], .. expected], completed);
+        Assert.Equal(fault ? changes[..1] : [], effects);
         Assert.Equal([initial, update], peerHandler.Entries);
         Assert.Equal(
             [changes[0], initial, changes[1], update, .. expected],
             run.Offers.Select(o => o.Change)
         );
         Assert.All(run.Offers, offer => Assert.Equal(ActorAdmission.Accepted, offer.Result));
-        workers.AssertDrained(full: 0, stopped: 2);
+        workers.AssertDrained(full: 0, stopped: 2, faults: fault ? 1 : 0, discarded: fault ? 1 : 0);
     }
 }

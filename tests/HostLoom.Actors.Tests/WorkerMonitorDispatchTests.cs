@@ -54,6 +54,7 @@ public sealed partial class WorkerMonitorDispatchTests
         private readonly List<(Channel<Change> Queue, Task Consumer)> _channels = [];
         private readonly ConcurrentQueue<Change> _discarded = new();
         private bool _closed;
+        private ActorFaultException? _shutdownFault;
 
         internal Workers(bool useActors, int capacity)
         {
@@ -125,6 +126,11 @@ public sealed partial class WorkerMonitorDispatchTests
             var error = await Assert
                 .ThrowsAnyAsync<Exception>(() => worker.Completion)
                 .WaitAsync(Bound, Token);
+            return AccountForFailure(worker, queued, error);
+        }
+
+        internal Exception AccountForFailure(Worker worker, Change queued, Exception error)
+        {
             if (_actors is not null)
             {
                 Assert.Equal(1, _actors.Snapshot.Faults);
@@ -148,6 +154,20 @@ public sealed partial class WorkerMonitorDispatchTests
             foreach (var (queue, _) in _channels)
                 queue.Writer.TryComplete();
             return Task.WhenAll(_channels.Select(c => c.Consumer));
+        }
+
+        internal async Task ObserveShutdownFailureAsync(Task shutdown, Exception cause)
+        {
+            var error = await Assert
+                .ThrowsAnyAsync<Exception>(() => shutdown)
+                .WaitAsync(Bound, Token);
+            if (_actors is null)
+                Assert.Same(cause, error);
+            else
+            {
+                _shutdownFault = Assert.IsType<ActorFaultException>(error);
+                Assert.Same(cause, _shutdownFault.InnerException);
+            }
         }
 
         internal void AssertDrained(int full, int stopped = 0, int faults = 0, int discarded = 0)
@@ -174,16 +194,45 @@ public sealed partial class WorkerMonitorDispatchTests
         public async ValueTask DisposeAsync()
         {
             var drain = _actors is null ? StopAsync() : _actors.DisposeAsync().AsTask();
-            await drain.WaitAsync(Bound, CancellationToken.None);
+            if (_shutdownFault is null)
+                await drain.WaitAsync(Bound, CancellationToken.None);
+            else
+                // Disposing the system joins the same failed shutdown.
+                Assert.Same(
+                    _shutdownFault,
+                    await Assert
+                        .ThrowsAsync<ActorFaultException>(() => drain)
+                        .WaitAsync(Bound, CancellationToken.None)
+                );
         }
     }
 
-    private sealed class Dispatch
+    private sealed class Dispatch(Func<string, Exception, Change>? onDrainFault = null)
     {
         private readonly Dictionary<string, (Worker Target, string Snapshot)> _admitted = new(
             StringComparer.Ordinal
         );
         private readonly Dictionary<string, Task> _draining = new(StringComparer.Ordinal);
+        internal HashSet<Change> Uncertain { get; } = [];
+
+        internal void FinishDrains()
+        {
+            foreach (var (worker, drain) in _draining)
+            {
+                if (!drain.IsCompleted)
+                    continue;
+                if (!drain.IsCompletedSuccessfully)
+                {
+                    var error = drain.Exception is { } failure
+                        ? Assert.Single(failure.InnerExceptions)
+                        : new TaskCanceledException(drain);
+                    if (onDrainFault is null)
+                        throw new InvalidOperationException($"Drain failed for {worker}.", error);
+                    Uncertain.Add(onDrainFault(worker, error));
+                }
+                _draining.Remove(worker);
+            }
+        }
 
         internal string[] Scan(
             long tick,
@@ -192,15 +241,13 @@ public sealed partial class WorkerMonitorDispatchTests
         )
         {
             // Only reuse a key if its previous owner finished before this read began.
-            foreach (var (worker, drain) in _draining)
-                if (drain.IsCompletedSuccessfully)
-                    _draining.Remove(worker);
+            FinishDrains();
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var change in readRegistry())
             {
                 seen.Add(change.Worker);
-                if (_draining.ContainsKey(change.Worker))
+                if (_draining.ContainsKey(change.Worker) || Uncertain.Contains(change))
                 {
                     Observations.Add(change);
                     continue;
