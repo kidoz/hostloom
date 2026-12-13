@@ -6,10 +6,10 @@ the same time, with more time in refused sends than accepted sends.
 These periods overlap. We cannot tell how much time the reader spent
 blocked on the lock versus waiting to run.
 
-Keep the kernel unchanged. Test a producer yielding once after `Full`
-without retrying the refused message. Use uninstrumented runs to check
-whether more scheduled messages complete and gaps shorten. A drop in
-refusals alone could mean senders missed more arrivals.
+The [producer yield comparison](../yield/README.md) tests a single
+`Thread.Yield()` after `Full` against the unchanged kernel. It counts
+missed arrivals as well as refusals to check whether more scheduled
+messages complete.
 
 ## Results on 2026-12-13
 

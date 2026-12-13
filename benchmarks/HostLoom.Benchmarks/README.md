@@ -55,6 +55,9 @@ entry and reader scheduling.
 The [ownership study](../actor-contention/ownership/README.md) uses the
 macOS thread CPU clock to estimate how much of a long lock entry the
 reader spends off CPU while producers accept or refuse sends.
+The [producer yield comparison](../actor-contention/yield/README.md)
+measures what happens to completed sends and reader pauses when a
+producer calls `Thread.Yield()` once after `Full` without retrying.
 
 ### Turn tracing
 

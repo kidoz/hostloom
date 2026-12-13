@@ -351,6 +351,12 @@ The [reader CPU study](../../benchmarks/actor-contention/ownership/README.md)
 found that the reader spent over half of long lock-entry time off CPU.
 That estimate includes both blocking and waiting to be scheduled.
 
+In the [producer yield comparison](../../benchmarks/actor-contention/yield/README.md),
+yielding once after `Full` shortened the longest reader pause in most
+eight-producer trials. It also led to more missed arrivals and did
+not consistently reduce total time in long pauses. Keep refusal handling
+specific to the application.
+
 ### Trace local actor turns
 
 Add `.AddSource("HostLoom.Actors")` to your OpenTelemetry tracing builder

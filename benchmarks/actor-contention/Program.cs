@@ -29,9 +29,12 @@ internal static class Program
     [SuppressMessage("Globalization", "CA1303", Justification = "Invariant benchmark CSV header.")]
     public static async Task Main(string[] args)
     {
-        if (args is not (["control" or "profile"] or ["control" or "profile", "ownership"]))
+        if (
+            args
+            is not (["control" or "profile" or "yield"] or ["control" or "profile", "ownership"])
+        )
             throw new ArgumentException(
-                "Expected control or profile, optionally followed by ownership.",
+                "Expected yield, or control or profile optionally followed by ownership.",
                 nameof(args)
             );
         var ownership = args.Length == 2;
@@ -42,8 +45,38 @@ internal static class Program
                 $"# {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}, CPUs={Environment.ProcessorCount}, server_gc={System.Runtime.GCSettings.IsServerGC}"
             )
         );
+        const string header =
+            "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us";
+        if (args[0] == "yield")
+        {
+            Console.WriteLine(header + ",yield_calls");
+            // Keep each pair adjacent. Reverse both orders on alternate trials.
+            for (var trial = 0; trial <= 4; trial++)
+            {
+                var first = trial % 2 == 0 ? 1 : 8;
+                foreach (var producers in new[] { first, 9 - first })
+                {
+                    var baselineFirst = producers == first;
+                    await MeasureAsync(
+                            baselineFirst ? "baseline" : "yield",
+                            false,
+                            trial,
+                            producers
+                        )
+                        .ConfigureAwait(false);
+                    await MeasureAsync(
+                            baselineFirst ? "yield" : "baseline",
+                            false,
+                            trial,
+                            producers
+                        )
+                        .ConfigureAwait(false);
+                }
+            }
+            return;
+        }
         Console.WriteLine(
-            "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us"
+            header
                 + (
                     ownership
                         ? Ownership.Header
@@ -66,6 +99,8 @@ internal static class Program
         Probe.Current = probe;
         var study = ownership ? new Ownership(Count, producers) : null;
         var outcomes = new long[Count];
+        var yieldAfterFull = mode == "yield";
+        var yieldCalls = new int[producers];
         // Touch all recording buffers before the timed interval in both builds.
         Array.Fill(reader.Turns, new Turn(-2, 0));
         Array.Fill(probe.Timings, new Probe.Timing(-1, 0, 0));
@@ -83,6 +118,7 @@ internal static class Program
         );
         List<long> Produce(int index)
         {
+            var calls = 0;
             study?.Prepare(index);
             var samples = Probe.PrepareProducer(Count / producers);
             if (!barrier.SignalAndWait(Bound))
@@ -99,13 +135,24 @@ internal static class Program
                 // As in the overload replay, leave expired arrivals unattempted.
                 if (now >= expires)
                     continue;
-                outcomes[id] = sender.TryTell(id) switch
+                switch (sender.TryTell(id))
                 {
-                    ActorAdmission.Accepted => Stopwatch.GetTimestamp(),
-                    ActorAdmission.Full => -1,
-                    _ => throw new InvalidOperationException("Admission closed during replay."),
-                };
+                    case ActorAdmission.Accepted:
+                        outcomes[id] = Stopwatch.GetTimestamp();
+                        break;
+                    case ActorAdmission.Full:
+                        outcomes[id] = -1;
+                        if (yieldAfterFull)
+                        {
+                            _ = Thread.Yield();
+                            calls++;
+                        }
+                        break;
+                    default:
+                        throw new InvalidOperationException("Admission closed during replay.");
+                }
             }
+            yieldCalls[index] = calls;
             return samples;
         }
 
@@ -128,8 +175,10 @@ internal static class Program
         var offered = accepted + full;
         var completed = reader.Completed - 1;
         var profile = mode == "profile";
+        var calls = yieldCalls.Sum();
         if (
             accepted == 0
+            || calls != (yieldAfterFull ? full : 0)
             || completed != accepted
             || reader.Turns[0].Id != -1
             || (study?.Recorded ?? probe.Recorded) != (profile ? reader.Completed : 0)
@@ -185,7 +234,9 @@ internal static class Program
         var row = FormattableString.Invariant(
             $"{mode},{trial},{producers},{Count},{Count - offered},{offered},{accepted},{full},{completed},{elapsed.TotalMilliseconds:F4},{offered * 2},{completed / elapsed.TotalSeconds:F0},{100d * full / offered:F4},{busy},{Us(longest):F3},{gaps},{Us(total):F3}"
         );
-        if (ownership)
+        if (mode is "baseline" or "yield")
+            row += FormattableString.Invariant($",{calls}");
+        else if (ownership)
             row += details;
         else if (profile)
         {

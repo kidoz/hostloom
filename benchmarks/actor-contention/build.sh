@@ -3,14 +3,16 @@
 set -euo pipefail
 
 bench=benchmarks/actor-contention
+modes=(control profile)
 case "${1:-timing}" in
+    control) modes=(control) ;;
     timing) probe=timing.patch ;;
     ownership) probe=ownership/timing.patch ;;
-    *) echo "Expected timing or ownership" >&2; exit 1 ;;
+    *) echo "Expected control, timing or ownership" >&2; exit 1 ;;
 esac
 mkdir -p artifacts
 root=$(mktemp -d artifacts/actor-contention.XXXXXXXX)
-for mode in control profile; do
+for mode in "${modes[@]}"; do
     src="$root/$mode/src"
     project="$src/HostLoom.Actors"
     mkdir -p "$project"

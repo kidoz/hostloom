@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run from the repository root with an ownership build directory and fresh process names.
+# Run from the repository root with a control or ownership build directory and fresh process names.
 set -euo pipefail
-root=${1:?Supply the path printed by build.sh ownership}
+root=${1:?Supply the path printed by build.sh}
 shift
 if (( $# == 0 )); then
     set -- control-a profile-a profile-b control-b profile-c control-c control-d profile-d
@@ -21,11 +21,16 @@ sample_load() {
 }
 
 for run in "$@"; do
-    [[ "$run" =~ ^(profile|control)-[a-z]$ && ! -e "$root/$run.csv" ]] || {
+    [[ "$run" =~ ^(profile|control|yield)-[a-z]$ && ! -e "$root/$run.csv" ]] || {
         echo "Expected a new process name such as control-a" >&2
         exit 1
     }
     mode=${run%-*}
+    args=("$mode" ownership)
+    if [[ "$mode" == yield ]]; then
+        mode=control
+        args=(yield)
+    fi
     ready=0
     for ((i=0;i<100;i++)); do
         read -r total other <<<"$(sample_load 0)"
@@ -35,7 +40,7 @@ for run in "$@"; do
     done
     if ((ready < 2)); then echo "Host still busy before $run" >&2; exit 2; fi
     echo "$run"
-    dotnet "$root/$mode/src/HostLoom.Actors/bin/Release/net10.0/HostLoom.Actors.dll" "$mode" ownership > "$root/$run.csv" &
+    dotnet "$root/$mode/src/HostLoom.Actors/bin/Release/net10.0/HostLoom.Actors.dll" "${args[@]}" > "$root/$run.csv" &
     tracked=$!
     index=0
     while kill -0 "$tracked" 2>/dev/null; do
