@@ -6,7 +6,7 @@ using Xunit;
 
 namespace HostLoom.Tests;
 
-public sealed class WorkerMonitorDispatchTests
+public sealed partial class WorkerMonitorDispatchTests
 {
     private const long ReleaseUs = 4_252_000;
     private static readonly TimeSpan Bound = ActorTestKit.WaitBound;
@@ -22,12 +22,33 @@ public sealed class WorkerMonitorDispatchTests
 
     private sealed record Offer(long Tick, Change Change, ActorAdmission Result);
 
+    private sealed record Worker(Func<Change, ActorAdmission> Offer, Task Completion);
+
+    private static Channel<Change> CreateQueue(int capacity) =>
+        Channel.CreateBounded<Change>(
+            new BoundedChannelOptions(capacity)
+            {
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.Wait,
+            }
+        );
+
+    private static async Task ReadChangesAsync(
+        ChannelReader<Change> reader,
+        ActorTestProbe<Change, bool> handler
+    )
+    {
+        await foreach (var change in reader.ReadAllAsync(CancellationToken.None))
+            await handler.ReceiveAsync(change, CancellationToken.None);
+    }
+
     // Both paths run the same gated handler. Only the queue and its owner differ.
     private sealed class Workers : IAsyncDisposable
     {
         private readonly int _capacity;
         private readonly ActorSystem? _actors;
         private readonly List<(Channel<Change> Queue, Task Consumer)> _channels = [];
+        private readonly ConcurrentQueue<Change> _discarded = new();
         private bool _closed;
 
         internal Workers(bool useActors, int capacity)
@@ -41,31 +62,61 @@ public sealed class WorkerMonitorDispatchTests
         internal long Queued =>
             _actors?.Snapshot.Queued ?? _channels.Sum(c => c.Queue.Reader.Count);
 
-        internal Func<Change, ActorAdmission> Start(ActorTestProbe<Change, bool> handler)
+        internal Worker Start(ActorTestProbe<Change, bool> handler)
         {
             if (_actors is not null)
-                return _actors.Spawn<Change, bool>(() => handler).Ref.TryTell;
+            {
+                var owner = _actors.Spawn<Change, bool>(() => handler);
+                return new Worker(owner.Ref.TryTell, owner.Completion);
+            }
 
-            var queue = Channel.CreateBounded<Change>(
-                new BoundedChannelOptions(_capacity)
-                {
-                    SingleReader = true,
-                    SingleWriter = true,
-                    FullMode = BoundedChannelFullMode.Wait,
-                }
-            );
-            _channels.Add((queue, ConsumeAsync()));
-            // The scanner is the only writer and closes admission after its last poll.
-            return change =>
+            var queue = CreateQueue(_capacity);
+            var faulted = false;
+            var consumer = ConsumeAsync();
+            _channels.Add((queue, consumer));
+            return new Worker(TryOffer, consumer);
+
+            ActorAdmission TryOffer(Change change) =>
                 queue.Writer.TryWrite(change) ? ActorAdmission.Accepted
-                : _closed ? ActorAdmission.Stopped
+                : _closed || Volatile.Read(ref faulted) ? ActorAdmission.Stopped
                 : ActorAdmission.Full;
 
             async Task ConsumeAsync()
             {
-                await foreach (var change in queue.Reader.ReadAllAsync(CancellationToken.None))
-                    await handler.ReceiveAsync(change, CancellationToken.None);
+                try
+                {
+                    await ReadChangesAsync(queue.Reader, handler);
+                }
+                catch
+                {
+                    // Stop new writes before accounting for all accepted but unstarted work.
+                    Volatile.Write(ref faulted, true);
+                    queue.Writer.TryComplete();
+                    while (queue.Reader.TryRead(out var pending))
+                        _discarded.Enqueue(pending);
+                    throw;
+                }
             }
+        }
+
+        internal async Task<Exception> ObserveFailureAsync(Worker worker, Change queued)
+        {
+            var error = await Assert
+                .ThrowsAnyAsync<Exception>(() => worker.Completion)
+                .WaitAsync(Bound, Token);
+            if (_actors is not null)
+            {
+                Assert.Equal(1, _actors.Snapshot.Faults);
+                Assert.Equal(1, _actors.Snapshot.Discarded);
+                return Assert.IsType<ActorFaultException>(error).InnerException!;
+            }
+
+            // The owner has observed this reader's failure. Shutdown joins remaining workers.
+            var failed = Assert.Single(_channels, c => c.Consumer == worker.Completion);
+            Assert.True(failed.Queue.Reader.Completion.IsCompletedSuccessfully);
+            Assert.Equal(queued, Assert.Single(_discarded));
+            _channels.Remove(failed);
+            return error;
         }
 
         internal Task StopAsync()
@@ -78,7 +129,7 @@ public sealed class WorkerMonitorDispatchTests
             return Task.WhenAll(_channels.Select(c => c.Consumer));
         }
 
-        internal void AssertDrained(int full, int stopped = 0)
+        internal void AssertDrained(int full, int stopped = 0, int faults = 0, int discarded = 0)
         {
             if (_actors is not null)
                 Assert.Equal(
@@ -86,6 +137,8 @@ public sealed class WorkerMonitorDispatchTests
                     {
                         Full = full,
                         Stopped = stopped,
+                        Faults = faults,
+                        Discarded = discarded,
                     },
                     _actors.Snapshot
                 );
@@ -106,6 +159,20 @@ public sealed class WorkerMonitorDispatchTests
 
     private sealed class Dispatch
     {
+        private readonly Dictionary<string, string> _admitted = new(StringComparer.Ordinal);
+
+        internal void Observe(long tick, Change change, Func<Change, ActorAdmission> offer)
+        {
+            Observations.Add(change);
+            if (_admitted.GetValueOrDefault(change.Worker) == change.Snapshot)
+                return;
+            var result = offer(change);
+            Offers.Add(new Offer(tick, change, result));
+            // Only a refusal leaves the current snapshot eligible at the next scan.
+            if (result == ActorAdmission.Accepted)
+                _admitted[change.Worker] = change.Snapshot;
+        }
+
         internal List<Change> Observations { get; } = [];
         internal IEnumerable<string> SecondSnapshots =>
             Observations.Where(c => c.Worker == "w2").Select(c => c.Snapshot);
@@ -238,7 +305,7 @@ public sealed class WorkerMonitorDispatchTests
                 return true;
             }
         );
-        var offer = workers.Start(handler);
+        var offer = workers.Start(handler).Offer;
         Task drain;
         try
         {
@@ -310,10 +377,9 @@ public sealed class WorkerMonitorDispatchTests
         );
         if (!holdSecond)
             other.Release();
-        var first = workers.Start(slow);
-        var second = workers.Start(other);
+        var first = workers.Start(slow).Offer;
+        var second = workers.Start(other).Offer;
 
-        var admitted = new Dictionary<string, string>(StringComparer.Ordinal);
         void AdvanceTo(long microseconds) =>
             workers.Clock.Advance(
                 TimeSpan.FromMicroseconds(microseconds) - workers.Clock.GetElapsedTime(0)
@@ -331,14 +397,7 @@ public sealed class WorkerMonitorDispatchTests
             {
                 workers.Clock.Advance(TimeSpan.FromMilliseconds(1)); // registry read
                 var change = schedule.Changes.Last(c => c.Worker == worker && c.SourceUs <= tick);
-                run.Observations.Add(change);
-                if (admitted.GetValueOrDefault(worker) == change.Snapshot)
-                    return;
-                var result = offer(change);
-                run.Offers.Add(new Offer(tick, change, result));
-                // A refusal leaves the current snapshot eligible at the next scan.
-                if (result == ActorAdmission.Accepted)
-                    admitted[worker] = change.Snapshot;
+                run.Observe(tick, change, offer);
             }
         }
 

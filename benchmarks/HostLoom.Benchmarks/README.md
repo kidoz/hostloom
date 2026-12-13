@@ -81,6 +81,8 @@ snapshot changes and reports time to notification completion from both
 poll start and worker observation. The [per-worker dispatch tests](../worker-monitor/README.md#bounded-per-worker-dispatch)
 compare local actors with bounded channels on the same source schedule.
 They check progress under a held send, queue refusal and shutdown drain.
+The [failure checks](../worker-monitor/README.md#notification-failures-and-handler-faults)
+show how a handler fault affects queued updates and subsequent admission.
 
 ### Turn tracing
 

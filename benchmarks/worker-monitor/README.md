@@ -167,8 +167,8 @@ report admission immediately. Each channel has one reader that awaits
 the same handler used by the actor. A separate signal from the handler
 records completion of the simulated notification.
 
-Run the three recorded serial checks, four paired cases and two shutdown
-checks from the repository root.
+Run the three recorded serial checks, four paired cases, two shutdown
+checks and five failure checks from the repository root.
 
 ```sh
 dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
@@ -236,6 +236,38 @@ These are ordering checks with a manually advanced clock. They establish
 no latency or resource advantage for either implementation. The serial
 controls come from the recorded hosted service. The paired tests exercise
 neither a live registry nor client receipt.
+
+### Notification failures and handler faults
+
+The [failure tests](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.Failures.cs)
+use the same gated handlers and a queue capacity of two.
+
+**Handled send failure.** The handler caught an `IOException` while
+announcing `w2` at `s3`. Both implementations attempted `s3` once.
+The scanner had already recorded its admission, so it suppressed the
+unchanged `s3` at tick 4. Both workers subsequently processed `s4` and
+shut down cleanly. The failed notification received no automatic retry.
+
+**Unexpected handler fault.** The handler threw while processing `s1`
+with `s2` queued. The test waited for the owner to observe the fault
+before offering `s3`. The queue had room for another change in all cases.
+
+| Worker | What happened to `s2` | Offer of `s3` | How the owner learned of the fault |
+| --- | --- | --- | --- |
+| Local actor | Discarded before execution | Stopped | Handle completion raised `ActorFaultException` with the original cause |
+| Channel with explicit cleanup | Removed and counted as discarded | Stopped | Consumer task raised the original exception |
+| Channel without cleanup | Remained queued | Accepted | Consumer task raised the original exception |
+
+The actor closed its mailbox and counted the fault and discard. To obtain
+the same behavior with a channel, the test consumer closed its writer,
+removed pending entries and rethrew the error. The owner observed the
+failed task and removed that reader from the active set. In both cases,
+the other worker completed a new notification and shutdown joined it.
+
+Without that cleanup, the failed reader left a writable channel. The test
+closed the writer and recovered both stranded entries for inspection.
+Neither entry ran. An application that needs recovery must also decide how
+to reconcile a possibly partial effect of `s1` and the unstarted `s2`.
 
 ## Heartbeats in the dashboard's in-memory registry
 
