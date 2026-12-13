@@ -9,6 +9,27 @@ from summarize import Trial, quiet
 
 type Comparison = tuple[Trial, Trial]
 DELAYS = ("delay_p50_us", "delay_p99_us", "delay_p999_us")
+CUTOFFS = {f"within_{us}us": us for us in (1, 10, 25, 50, 75, 100, 150, 250, 1000)}
+
+
+def validate_cutoffs(row: Trial, path: Path) -> None:
+    fields = {k for k in row if k.startswith("within_")}
+    if not fields:
+        return  # Historical replay without cumulative counts.
+    if fields != CUTOFFS.keys() or not all(row.get(k) for k in (*DELAYS, *CUTOFFS)):
+        raise ValueError(f"Incomplete handler entry counts in {path}")
+    completed = int(row["completed"])
+    previous = 0
+    for key, us in CUTOFFS.items():
+        count = int(row[key])
+        if not previous <= count <= completed:
+            raise ValueError(f"Invalid cumulative count for {key} in {path}")
+        # A printed percentile equal to the cutoff may have rounded down to it.
+        for field, permille in zip(DELAYS, (500, 990, 999), strict=True):
+            delay = float(row[field])
+            if delay != us and (delay < us) != (count * 1000 >= completed * permille):
+                raise ValueError(f"{key} disagrees with {field} in {path}")
+        previous = count
 
 
 def pairs(path: Path) -> list[Comparison]:
@@ -33,7 +54,8 @@ def pairs(path: Path) -> list[Comparison]:
             if not 0 <= p50 <= p99 <= p999 <= float(r["elapsed_ms"]) * 1000 + 0.001:
                 raise ValueError(f"Invalid delay percentiles in {path}: {r}")
         if not (
-            offered + int(r["missed"]) == int(r["scheduled"]) == 1_000_000
+            0 <= full <= offered <= int(r["scheduled"])
+            and offered + int(r["missed"]) == int(r["scheduled"]) == 1_000_000
             and offered - full == int(r["accepted"]) == int(r["completed"]) > 0
             and offered * 2 == int(r["offers_per_s"])
             and int(r["yield_calls"]) == (full if r["mode"] == "yield" else 0)
@@ -41,6 +63,7 @@ def pairs(path: Path) -> list[Comparison]:
             and float(r["long_gap_us"]) >= 10 * int(r["long_gaps"])
         ):
             raise ValueError(f"Invalid trial in {path}: {r}")
+        validate_cutoffs(r, path)
         r["id"] = path.stem.split("-")[-1] + r["trial"]
 
     result = []
@@ -89,6 +112,34 @@ def describe_delays(selected: list[Comparison]) -> None:
     )
 
 
+def describe_cutoffs(selected: list[Comparison]) -> None:
+    # Pool equally sized trials for the outcome breakdown. Preserve each pair for changes.
+    for group in zip(*selected, strict=True):
+        totals = {
+            key: sum(int(row[key]) for row in group)
+            for key in ("scheduled", "missed", "full", "completed", *CUTOFFS)
+        }
+        scheduled = totals["scheduled"]
+        print(
+            f"  {group[0]['mode']} scheduled={scheduled:,}"
+            f" missed={100 * totals['missed'] / scheduled:.3f}%"
+            f" refused={100 * totals['full'] / scheduled:.3f}%"
+        )
+        for key, us in CUTOFFS.items():
+            timely = totals[key]
+            late = totals["completed"] - timely
+            print(
+                f"    {us} us timely={100 * timely / scheduled:.3f}%"
+                f" late={100 * late / scheduled:.3f}%"
+            )
+    for key, us in CUTOFFS.items():
+        changes = [100 * (int(b[key]) - int(a[key])) / int(a["scheduled"]) for a, b in selected]
+        print(
+            f"  {us} us paired change={median(changes):+.3f} pp"
+            f" ({min(changes):+.3f} to {max(changes):+.3f}), higher in {sum(c > 0 for c in changes)}"
+        )
+
+
 def describe(label: str, selected: list[Comparison]) -> None:
     print(label, len(selected), "pairs", " ".join(a["id"] for a, _ in selected))
     if not selected:
@@ -106,6 +157,8 @@ def describe(label: str, selected: list[Comparison]) -> None:
     )
     if DELAYS[0] in selected[0][0]:
         describe_delays(selected)
+    if "within_1us" in selected[0][0]:
+        describe_cutoffs(selected)
 
 
 def main(folder: Path, suffixes: list[str], quiet_only: bool) -> None:
@@ -123,6 +176,8 @@ def main(folder: Path, suffixes: list[str], quiet_only: bool) -> None:
         raise ValueError("No eligible trials")
     if len({DELAYS[0] in a for a, _ in selected}) != 1:
         raise ValueError("Analyze trials with and without delay percentiles separately")
+    if len({"within_1us" in a for a, _ in selected}) != 1:
+        raise ValueError("Analyze trials with and without handler entry counts separately")
     for key in ("scheduled", "missed", "offered", "full", "completed", "yield_calls"):
         print(key, sum(int(r[key]) for pair in selected for r in pair))
     for n in ("1", "8"):

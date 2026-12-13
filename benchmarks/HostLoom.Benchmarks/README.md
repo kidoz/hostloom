@@ -61,6 +61,9 @@ producer calls `Thread.Yield()` once after `Full` without retrying.
 The [handler entry study](../actor-contention/yield/Delay.md) reports
 p50, p99 and p99.9 from scheduled send to handler entry for admitted
 messages and checks how often shorter pauses coincide with lower delay.
+The [timely entry comparison](../actor-contention/yield/Timely.md)
+counts every scheduled send, separating late entries, missed arrivals
+and full-mailbox refusals across nine time cutoffs.
 
 ### Turn tracing
 

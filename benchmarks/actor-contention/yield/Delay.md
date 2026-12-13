@@ -79,6 +79,8 @@ sample count up to the next integer when necessary. The CSV column
 `delay_p999_us` holds p99.9. Only admitted messages have a handler
 timestamp. A caller that misses or refuses more sends can change the
 population that reaches the handler.
+The [timely entry comparison](Timely.md) counts all scheduled IDs
+when measuring the share reaching the handler by each cutoff.
 
 ## Reproduce
 

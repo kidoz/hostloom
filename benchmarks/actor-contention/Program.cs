@@ -11,6 +11,7 @@ internal static class Program
     private const int Count = 1_000_000;
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
     private static readonly long Duration = Stopwatch.Frequency / 2;
+    private static readonly int[] CutoffsUs = [1, 10, 25, 50, 75, 100, 150, 250, 1000];
 
     private readonly record struct Turn(int Id, long Entered);
 
@@ -49,7 +50,13 @@ internal static class Program
             "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us";
         if (args[0] == "yield")
         {
-            Console.WriteLine(header + ",yield_calls,delay_p50_us,delay_p99_us,delay_p999_us");
+            Console.WriteLine(
+                header
+                    + ",yield_calls,delay_p50_us,delay_p99_us,delay_p999_us"
+                    + string.Concat(
+                        CutoffsUs.Select(us => FormattableString.Invariant($",within_{us}us"))
+                    )
+            );
             // Keep each pair adjacent. Reverse both orders on alternate trials.
             for (var trial = 0; trial <= 4; trial++)
             {
@@ -274,9 +281,19 @@ internal static class Program
                 );
         }
         delays.Sort();
-        return FormattableString.Invariant(
+        var result = FormattableString.Invariant(
             $",{NearestRank(delays, 500):F3},{NearestRank(delays, 990):F3},{NearestRank(delays, 999):F3}"
         );
+        // Use the unrounded ticks. Equality counts as on time, including duplicate delays.
+        var within = 0;
+        foreach (var us in CutoffsUs)
+        {
+            var limit = us * Stopwatch.Frequency / 1_000_000;
+            while (within < delays.Length && delays[within] <= limit)
+                within++;
+            result += FormattableString.Invariant($",{within}");
+        }
+        return result;
     }
 
     private static double NearestRank(ReadOnlySpan<long> sorted, int perThousand) =>

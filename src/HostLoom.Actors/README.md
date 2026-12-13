@@ -357,6 +357,9 @@ eight-producer trials. It also led to more missed arrivals and did
 not consistently reduce total time in long pauses. A [follow-up replay](../../benchmarks/actor-contention/yield/Delay.md)
 found that a shorter pause could still come with higher p99 delay
 or fewer completions. Keep refusal handling specific to the application.
+When evaluating a deadline, count [timely entries per scheduled send](../../benchmarks/actor-contention/yield/Timely.md)
+alongside the latency of admitted messages. Missed arrivals and refusals
+never reach the handler.
 
 ### Trace local actor turns
 
