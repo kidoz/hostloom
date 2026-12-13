@@ -25,14 +25,20 @@ public sealed class DistributedCacheAdapterTests
         InMemoryDistributedCacheStore store,
         TimeProvider clock,
         Action<IServiceCollection>? more = null,
-        bool enableSlidingExpiration = false
+        bool enableSlidingExpiration = false,
+        long? maxPayloadBytes = null
     )
     {
         var services = new ServiceCollection();
         services.AddSingleton(store);
         services.AddSingleton(clock);
         services
-            .AddHostLoomCaching(caching => caching.Namespace = "svc")
+            .AddHostLoomCaching(caching =>
+            {
+                caching.Namespace = "svc";
+                if (maxPayloadBytes is { } limit)
+                    caching.MaxPayloadBytes = limit;
+            })
             .UseStore<InMemoryDistributedCacheStore>("InMemoryDistributed")
             .UseSystemTextJson(Json())
             .AddDistributedCacheAdapter(TimeSpan.FromMinutes(5), enableSlidingExpiration);
@@ -259,6 +265,43 @@ public sealed class DistributedCacheAdapterTests
         Assert.Equal(2, logs.Count(1007));
         Assert.Equal(6, errors.Total);
         Assert.Equal(["unavailable"], errors.Kinds);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Oversized_reads_never_copy_or_renew_a_stored_value(
+        bool enveloped,
+        bool slidingReader
+    )
+    {
+        var clock = new TestClock();
+        var store = new InMemoryDistributedCacheStore(clock);
+        await using var writer = Provider(store, clock, enableSlidingExpiration: enveloped);
+        await using var reader = Provider(
+            store,
+            clock,
+            enableSlidingExpiration: slidingReader,
+            maxPayloadBytes: 48
+        );
+        var options = new DistributedCacheEntryOptions();
+        if (enveloped)
+            options.SlidingExpiration = TimeSpan.FromMinutes(1);
+        else
+            options.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1);
+        var source = writer.GetRequiredService<IDistributedCache>();
+        await source.SetAsync("catalog", new byte[enveloped ? 9 : 49], options, Token);
+        Assert.NotNull(await source.GetAsync("catalog", Token));
+        clock.Advance(TimeSpan.FromSeconds(40));
+        var target = reader.GetRequiredService<IDistributedCache>();
+        Assert.Null(await target.GetAsync("catalog", Token));
+        var buffer = new ArrayBufferWriter<byte>();
+        Assert.False(await ((IBufferDistributedCache)target).TryGetAsync("catalog", buffer, Token));
+        Assert.Equal(0, buffer.WrittenCount);
+        await target.RefreshAsync("catalog", Token);
+        clock.Advance(TimeSpan.FromSeconds(21));
+        Assert.Null(await source.GetAsync("catalog", Token));
     }
 
     [Fact]

@@ -123,7 +123,7 @@ internal static class CachePayloadCodec
     /// <param name="serializer">The serializer used to decode the value.</param>
     /// <param name="payload">The distributed-tier envelope to decode.</param>
     /// <param name="maxBodyBytes">
-    /// Largest uncompressed body accepted. The length prefix comes from the store and a poisoned or
+    /// Largest stored envelope or uncompressed body accepted. The length prefix comes from the store and a poisoned or
     /// truncated value can declare any size, so it buys a buffer only up to the bound the writer
     /// enforces.
     /// </param>
@@ -148,6 +148,14 @@ internal static class CachePayloadCodec
         tags = null;
         isNull = false;
         failure = null;
+        // The entire stored envelope counts, including tags and negative entries.
+        if (payload.Length > maxBodyBytes)
+        {
+            failure = new InvalidDataException(
+                $"The stored payload exceeds Caching:MaxPayloadBytes ({maxBodyBytes} bytes)."
+            );
+            return PayloadDecodeStatus.Corrupt;
+        }
         if (payload.Length < HeaderLength)
         {
             return PayloadDecodeStatus.Corrupt;
@@ -272,6 +280,8 @@ internal static class CachePayloadCodec
 
         var count = BinaryPrimitives.ReadUInt16LittleEndian(body);
         body = body[sizeof(ushort)..];
+        if (count > body.Length / sizeof(ushort))
+            return false;
         var read = new string[count];
         for (var i = 0; i < count; i++)
         {

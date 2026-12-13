@@ -185,6 +185,13 @@ internal sealed class HostLoomDistributedCache(
             return null;
         }
 
+        // Apply the same bound to legacy and enveloped reads before copying or renewing.
+        if (found.Payload.Length > _maxPayloadBytes)
+        {
+            TooLarge(key, found.Payload.Length);
+            return null;
+        }
+
         AdapterEntry entry;
         if (legacy)
         {
@@ -424,7 +431,7 @@ internal sealed class HostLoomDistributedCache(
 
         logger.LogError(
             new EventId(1008, "DistributedCacheAdapterPayloadTooLarge"),
-            "Payload for '{Key}' in namespace '{Namespace}' is {Bytes} bytes, above Caching:MaxPayloadBytes ({MaxPayloadBytes}); it was not written. Further errors for this key are suppressed for {Interval}.",
+            "Payload for '{Key}' in namespace '{Namespace}' is {Bytes} bytes, above Caching:MaxPayloadBytes ({MaxPayloadBytes}); the adapter rejected the payload. Further errors for this key are suppressed for {Interval}.",
             key,
             options.Namespace,
             bytes,

@@ -132,8 +132,9 @@ above `Caching:Compression:ThresholdBytes` are Brotli-compressed. A payload from
 version is a silent miss so a rolling deploy does not log errors; a payload that fails to
 deserialize is a miss logged at error level and overwritten by the next factory result. The
 uncompressed length a compressed payload declares comes from the store, so it is believed only up
-to `Caching:MaxPayloadBytes`; the same bound is applied to the body when writing, so an entry this
-cache wrote always reads back.
+to `Caching:MaxPayloadBytes`. The same inclusive limit applies to the complete stored envelope,
+including tags and negative entries. Oversized writes stay in process. Oversized reads miss
+before tag parsing, deserialization or promotion.
 
 ## Composing without a container
 

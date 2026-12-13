@@ -9,6 +9,65 @@ namespace HostLoom.Tests;
 public sealed class CacheReviewRegressionTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Oversized_envelopes_are_never_promoted(bool bulk)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryDistributedCacheStore();
+        var serializer = SystemTextJsonCacheValueSerializer.CreateReflectionBased();
+        await using var writer = new TieredCache(Options(), store, serializer);
+        await writer.SetAsync(
+            "item",
+            new string('a', 40),
+            new CacheEntryOptions(TimeSpan.FromMinutes(1)),
+            token
+        );
+        var options = Options();
+        options.MaxPayloadBytes = 12;
+        var decoded = false;
+        await using var reader = new TieredCache(
+            options,
+            store,
+            new DelayedSerializer(serializer, () => decoded = true)
+        );
+        if (bulk)
+            Assert.Empty(await reader.GetManyAsync<string>(["item"], token));
+        else
+            Assert.False((await reader.TryGetAsync<string>("item", token)).Found);
+        Assert.False(decoded);
+        await store.RemoveAsync(["catalog:cache:data:item"], token);
+        Assert.False((await reader.TryGetAsync<string>("item", token)).Found);
+    }
+
+    [Fact]
+    public async Task Negative_cache_entries_include_tags_in_the_distributed_size_limit()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryDistributedCacheStore();
+        var options = Options();
+        options.MaxPayloadBytes = 12;
+        await using var cache = new TieredCache(
+            options,
+            store,
+            SystemTextJsonCacheValueSerializer.CreateReflectionBased()
+        );
+        var entry = new CacheEntryOptions(TimeSpan.FromMinutes(1))
+        {
+            NullExpiration = TimeSpan.FromSeconds(30),
+            Tags = ["catalog-items"],
+        };
+        await cache.GetOrCreateAsync<string?>(
+            "item",
+            _ => ValueTask.FromResult<string?>(null),
+            entry,
+            token
+        );
+        Assert.Null(await store.GetAsync("catalog:cache:data:item", token));
+        Assert.True((await cache.TryGetAsync<string>("item", token)).Found);
+    }
+
+    [Theory]
     [InlineData("read", 6)]
     [InlineData("bulk", 6)]
     [InlineData("null", 6)]

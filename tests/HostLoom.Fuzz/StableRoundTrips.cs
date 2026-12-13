@@ -69,10 +69,24 @@ internal static class StableRoundTrips
                 writer,
                 out var size
             );
+            // The inclusive limit covers both the tagged envelope and the decompressed body.
+            var limit = Math.Max(size, writer.WrittenCount);
+            Assert.Equal(
+                PayloadDecodeStatus.Corrupt,
+                CachePayloadCodec.TryDecode<string>(
+                    serializer,
+                    writer.WrittenSpan,
+                    limit - 1,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                )
+            );
             var result = CachePayloadCodec.TryDecode<string>(
                 serializer,
                 writer.WrittenSpan,
-                size,
+                limit,
                 out var read,
                 out var tags,
                 out var isNull,

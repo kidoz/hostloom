@@ -38,8 +38,9 @@ public sealed partial class CachingOptions
     public int MaxKeyLength { get; set; } = 512;
 
     /// <summary>
-    /// Largest serialized payload written to the distributed tier. An oversize value is logged at
-    /// error level and kept in the in-process tier only.
+    /// Inclusive limit for both the uncompressed serialized body and the complete distributed
+    /// envelope, including tags and negative entries. Oversized writes stay in process and
+    /// oversized reads are treated as corrupt.
     /// </summary>
     public long MaxPayloadBytes { get; set; } = 10 * 1024 * 1024;
 

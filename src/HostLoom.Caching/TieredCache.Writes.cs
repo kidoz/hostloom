@@ -26,24 +26,27 @@ public sealed partial class TieredCache
         var expiration = options.NullExpiration!.Value;
         if (_store is not null)
         {
-            using var payload = new PooledBufferWriter();
-            CachePayloadCodec.EncodeNull(options.Tags, payload);
-            try
+            using var payload = Encode<object?>(key, null, options, out _);
+            if (payload is not null)
             {
-                await _store
-                    .SetAsync(
-                        DataKey(key),
-                        payload.WrittenMemory,
-                        expiration,
-                        TagKeys(options.Tags),
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-            }
-            catch (Exception exception) when (!IsCallerCancellation(exception, cancellationToken))
-            {
-                NoteStoreFailure(exception, "set", key);
-                degraded = true;
+                try
+                {
+                    await _store
+                        .SetAsync(
+                            DataKey(key),
+                            payload.WrittenMemory,
+                            expiration,
+                            TagKeys(options.Tags),
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                    when (!IsCallerCancellation(exception, cancellationToken))
+                {
+                    NoteStoreFailure(exception, "set", key);
+                    degraded = true;
+                }
             }
         }
 
@@ -197,14 +200,23 @@ public sealed partial class TieredCache
         int bodyLength;
         try
         {
-            compressed = CachePayloadCodec.Encode(
-                _serializer!,
-                value,
-                options.Tags,
-                _options.Compression.ThresholdBytes,
-                writer,
-                out bodyLength
-            );
+            if (value is null)
+            {
+                compressed = false;
+                bodyLength = 0;
+                CachePayloadCodec.EncodeNull(options.Tags, writer);
+            }
+            else
+            {
+                compressed = CachePayloadCodec.Encode(
+                    _serializer!,
+                    value,
+                    options.Tags,
+                    _options.Compression.ThresholdBytes,
+                    writer,
+                    out bodyLength
+                );
+            }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -233,6 +245,7 @@ public sealed partial class TieredCache
         var oversize = Math.Max(writer.WrittenCount, bodyLength);
         if (oversize > _options.MaxPayloadBytes)
         {
+            var encodedBytes = writer.WrittenCount;
             writer.Dispose();
             _logger.LogError(
                 new EventId(1003, "CachePayloadTooLarge"),
@@ -240,7 +253,7 @@ public sealed partial class TieredCache
                 key,
                 _options.Namespace,
                 bodyLength,
-                writer.WrittenCount,
+                encodedBytes,
                 _options.MaxPayloadBytes
             );
             compressed = false;

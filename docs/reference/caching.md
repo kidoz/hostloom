@@ -96,7 +96,7 @@ option key, and the `DependencyInjection` package runs it at startup.
 | `Caching:Warmup:BlocksReadiness` | `false` | readiness waits only for warmups currently in progress; terminal failure and cancellation stay fail-open |
 | `Caching:Diagnostics:DegradedLogInterval` | 1 min | one degraded warning per key per interval |
 | `Caching:MaxKeyLength` | 512 | longest consumer key |
-| `Caching:MaxPayloadBytes` | 10 MB | bounds the serialized body and the stored payload; oversize values stay in-process only, logged at error, and a stored entry declaring more is read as corrupt |
+| `Caching:MaxPayloadBytes` | 10 MB | bounds the uncompressed body and the entire stored envelope including tags and negative entries. Oversized writes stay in process. Reads over the limit miss before parsing tags or deserializing |
 | `Caching:PayloadVersion` | none | appended to every entry key |
 
 ## Keys
@@ -215,8 +215,9 @@ never silently converted to an absolute TTL. The opt-in requires a store that ad
 With the opt-in, writes use a 40-byte versioned binary envelope under
 `{namespace}:cache:external-v2:{key}`. The envelope contains the consumer bytes, sliding window,
 absolute deadline when present, and a generation; it needs no reflection serializer.
-`Caching:MaxPayloadBytes` applies to the complete envelope and payload, and the consumer key must
-still satisfy `Caching:MaxKeyLength`. Legacy raw entries under
+`Caching:MaxPayloadBytes` applies to the complete envelope and payload. The adapter treats
+oversized raw and enveloped entries as misses before copying or renewing them. The consumer key
+must still satisfy `Caching:MaxKeyLength`. Legacy raw entries under
 `{namespace}:cache:external:{key}` remain readable but cannot gain sliding behavior. An enveloped
 write retires the legacy value before publishing the replacement; if retirement fails, the
 replacement is not published. Removal deletes both forms.
