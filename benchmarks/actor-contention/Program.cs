@@ -29,28 +29,42 @@ internal static class Program
     [SuppressMessage("Globalization", "CA1303", Justification = "Invariant benchmark CSV header.")]
     public static async Task Main(string[] args)
     {
-        if (args is not ["control" or "profile"])
-            throw new ArgumentException("Expected control or profile.", nameof(args));
+        if (args is not (["control" or "profile"] or ["control" or "profile", "ownership"]))
+            throw new ArgumentException(
+                "Expected control or profile, optionally followed by ownership.",
+                nameof(args)
+            );
+        var ownership = args.Length == 2;
+        if (ownership)
+            Ownership.CheckClock();
         Console.WriteLine(
             FormattableString.Invariant(
                 $"# {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}, CPUs={Environment.ProcessorCount}, server_gc={System.Runtime.GCSettings.IsServerGC}"
             )
         );
         Console.WriteLine(
-            "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us,gate_us,wake_us,yield_us,admission_samples,admission_p99_us,dequeue_p99_us,wakes,wake_p99_us,yields,yield_p99_us"
+            "mode,trial,producers,scheduled,missed,offered,accepted,full,completed,elapsed_ms,offers_per_s,completed_per_s,full_pct,busy_pairs,max_busy_us,long_gaps,long_gap_us"
+                + (
+                    ownership
+                        ? Ownership.Header
+                        : ",gate_us,wake_us,yield_us,admission_samples,admission_p99_us,dequeue_p99_us,wakes,wake_p99_us,yields,yield_p99_us"
+                )
         );
         for (var trial = 0; trial <= 6; trial++)
         {
-            await MeasureAsync(args[0], trial, trial % 2 == 0 ? 1 : 8).ConfigureAwait(false);
-            await MeasureAsync(args[0], trial, trial % 2 == 0 ? 8 : 1).ConfigureAwait(false);
+            await MeasureAsync(args[0], ownership, trial, trial % 2 == 0 ? 1 : 8)
+                .ConfigureAwait(false);
+            await MeasureAsync(args[0], ownership, trial, trial % 2 == 0 ? 8 : 1)
+                .ConfigureAwait(false);
         }
     }
 
-    private static async Task MeasureAsync(string mode, int trial, int producers)
+    private static async Task MeasureAsync(string mode, bool ownership, int trial, int producers)
     {
         var reader = new Reader();
         var probe = new Probe(Count + 1);
         Probe.Current = probe;
+        var study = ownership ? new Ownership(Count, producers) : null;
         var outcomes = new long[Count];
         // Touch all recording buffers before the timed interval in both builds.
         Array.Fill(reader.Turns, new Turn(-2, 0));
@@ -69,6 +83,7 @@ internal static class Program
         );
         List<long> Produce(int index)
         {
+            study?.Prepare(index);
             var samples = Probe.PrepareProducer(Count / producers);
             if (!barrier.SignalAndWait(Bound))
                 throw new TimeoutException("Producers did not reach the start barrier.");
@@ -117,7 +132,7 @@ internal static class Program
             accepted == 0
             || completed != accepted
             || reader.Turns[0].Id != -1
-            || probe.Recorded != (profile ? reader.Completed : 0)
+            || (study?.Recorded ?? probe.Recorded) != (profile ? reader.Completed : 0)
             || system.Snapshot != new ActorSnapshot(0, 0, 0, full, 0, 0, 0, 0)
         )
             throw new InvalidOperationException(
@@ -141,6 +156,7 @@ internal static class Program
             var previous = reader.Turns[i - 1].Finished;
             if (i == 1 || acknowledged > previous)
                 continue;
+            study?.MarkBusy(i, previous, turn.Finished);
             busy++;
             var gap = turn.Finished - previous;
             longest = Math.Max(longest, gap);
@@ -148,7 +164,7 @@ internal static class Program
                 continue;
             gaps++;
             total += gap;
-            if (!profile)
+            if (!profile || ownership)
                 continue;
             var timing = probe.Timings[i];
             if (
@@ -163,12 +179,15 @@ internal static class Program
             yieldTicks += timing.Yield;
         }
 
+        var details = study?.Summarize(accepted, full, profile);
         if (trial == 0)
             return;
         var row = FormattableString.Invariant(
             $"{mode},{trial},{producers},{Count},{Count - offered},{offered},{accepted},{full},{completed},{elapsed.TotalMilliseconds:F4},{offered * 2},{completed / elapsed.TotalSeconds:F0},{100d * full / offered:F4},{busy},{Us(longest):F3},{gaps},{Us(total):F3}"
         );
-        if (profile)
+        if (ownership)
+            row += details;
+        else if (profile)
         {
             var timings = probe.Timings.Skip(1).Take(completed).ToArray();
             var sampled = admissions.SelectMany(a => a).ToArray();

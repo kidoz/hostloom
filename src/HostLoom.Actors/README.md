@@ -347,6 +347,9 @@ compares the same mailbox at similar actual offer rates. With eight
 producers, the reader spent most of the time in long gaps between queued
 turns entering the dequeue lock. This interval includes any time the
 operating system suspended the reader. The probes also affected throughput.
+The [reader CPU study](../../benchmarks/actor-contention/ownership/README.md)
+found that the reader spent over half of long lock-entry time off CPU.
+That estimate includes both blocking and waiting to be scheduled.
 
 ### Trace local actor turns
 

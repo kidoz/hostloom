@@ -7,10 +7,9 @@ than one. The profile locates a delay. A thread can be suspended while
 entering the lock, so the timings alone cannot tell how long a producer
 held it.
 
-Keep the kernel unchanged. Next, correlate long lock entries with
-producer ownership and reader scheduling on a quiet machine. Check
-whether accepted or refused sends hold the lock during those gaps.
-Measure the cost of collecting this evidence against the same controls.
+The [follow-up study](ownership/README.md) correlates long lock entries
+with producer ownership and reader CPU time. It separates accepted sends
+from refusals and bounds the overlap between producer and reader delays.
 
 ## Results on 2026-12-13
 

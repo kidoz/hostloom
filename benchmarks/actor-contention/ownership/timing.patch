@@ -1,0 +1,34 @@
+--- ActorCell.cs
++++ ActorCell.cs
+@@ -190,6 +190,14 @@
+     {
+         var parent = ActorTrace.CaptureParent();
++        long start, end;
++        ActorAdmission outcome;
+         lock (_gate)
+-            return Admit(new(message, _clock.GetTimestamp(), null, TraceForAdmission(parent)));
++        {
++            start = _clock.GetTimestamp();
++            outcome = Admit(new(message, start, null, TraceForAdmission(parent)));
++            end = Stopwatch.GetTimestamp();
++        }
++        Ownership.Held(start, end, outcome);
++        return outcome;
+     }
+
+@@ -443,6 +451,9 @@
+             Func<TMessage>? notification;
+             Task? wait = null;
++            var before = Ownership.Begin();
++            Ownership.Entry entry;
+             lock (_gate)
+             {
++                entry = before.Finish();
+                 if (_sibling?.RestartReason is { } reason)
+                     return (reason, false, ReplaceStoppingToken());
+@@ -474,4 +485,5 @@
+                 continue;
+             }
++            Ownership.Current.Dequeued(entry);
+             var started = _clock.GetTimestamp();
+             try
