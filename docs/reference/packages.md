@@ -202,6 +202,19 @@ These samples cover their declared paths; packages with only `IsAotCompatible` a
 not gain executed native coverage by association. The messaging kernel and Redis adapter
 make no general Native AOT claim.
 
+## Release boundaries
+
+`HostLoom.Core.slnf` builds and tests the released package families and their supporting
+projects. `HostLoom.Experimental.slnf` tests the opt-in prototypes separately. The
+[local actors](https://github.com/kidoz/hostloom/tree/main/src/HostLoom.Actors) are
+process-local and non-packable. Actor identity and state last only within one process.
+Neither experimental family claims Native AOT support.
+
+After packing, CI and release builds run
+`python3 scripts/check-package-boundaries.py --packages artifacts/packages`. The check
+requires every source project to belong to one group, verifies core project references,
+and checks the package set, dependencies and included assemblies for experimental code.
+
 ## Experimental DataGrid
 
 The `HostLoom.DataGrid*` projects are non-packable prototypes and are excluded from the NuGet

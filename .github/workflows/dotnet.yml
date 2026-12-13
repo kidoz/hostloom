@@ -36,6 +36,8 @@ jobs:
       - run: dotnet test --solution HostLoom.Core.slnf -c Release --no-build --no-restore
       - name: Validate package compatibility
         run: dotnet pack HostLoom.Core.slnf -c Release --no-build --no-restore -o artifacts/packages
+      - name: Verify core and experimental package boundaries
+        run: python3 scripts/check-package-boundaries.py --packages artifacts/packages
       - name: Execute core Native AOT samples
         shell: bash
         run: |
