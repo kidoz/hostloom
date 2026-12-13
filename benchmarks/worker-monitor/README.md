@@ -160,12 +160,15 @@ alone cannot establish which changes were skipped.
 
 The [dispatch tests](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.cs)
 drive a test scanner with the same [six timer ticks and five changes](hosted-schedule.json).
-Each worker has a separate local actor. The scanner reads the latest
-snapshot at each tick and calls `TryTell` for changes. It records admission
-immediately. A separate signal from the handler records completion of the
-simulated notification.
+Each of four cases runs twice, once with a local actor per worker and once
+with a bounded channel per worker. The scanner reads the latest snapshot
+at each tick and offers changes with `TryTell` or `TryWrite`. Both calls
+report admission immediately. Each channel has one reader that awaits
+the same handler used by the actor. A separate signal from the handler
+records completion of the simulated notification.
 
-Run the three recorded serial checks and four actor cases from the repository root.
+Run the three recorded serial checks, four paired cases and two shutdown
+checks from the repository root.
 
 ```sh
 dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
@@ -174,17 +177,19 @@ dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
 
 With the first worker held across ticks 2, 3 and 4, both serial controls
 ran four polls and missed `w2` at `s2`. On the original schedule both
-actor cases scanned all six ticks. Worker `w2` completed `s1`, `s2` and
+dispatch paths scanned all six ticks. Worker `w2` completed `s1`, `s2` and
 `s3` in order **before** the test released `w1` at 4,252 ms on the
 virtual clock. It completed `s4` after release.
 
-| Actor case | Offers | Accepted | Full | Completed at drain |
+The counts in both tables apply to each implementation separately.
+
+| Case | Offers | Accepted | Full | Completed at drain |
 | --- | ---: | ---: | ---: | ---: |
 | Capacity 3, hold only `w1` | 5 | 5 | 0 | 5 |
 | Capacity 1, also hold `w2` through tick 3 | 6 | 5 | 1 | 5 |
 
 Capacity counts queued messages per worker. In the second case, `w2`
-was handling `s1` with `s2` queued when its mailbox refused `s3`.
+was handling `s1` with `s2` queued when its queue refused `s3`.
 The scanner remembers the last **accepted** snapshot. After releasing
 `w2` and waiting for `s2` to complete, the test advanced to tick 4.
 The scanner saw `s3` again and admitted it.
@@ -201,10 +206,10 @@ distinct changes in each case. The counts below cover both workers.
 | 1 | 5 | 1 | 1 | 4 | 4 |
 | 2 | 5 | 0 | 0 | 5 | 5 |
 
-With capacity one, tick 3 saw `s3` but the mailbox was full. By tick 4,
+With capacity one, tick 3 saw `s3` but the queue was full. By tick 4,
 `s4` had replaced `s3` in the registry. The refusal and supersession refer
 to the same change. The worker completed `s1`, `s2`, `s4` in order.
-With capacity two, the mailbox held both `s2` and `s3` while `s1` was
+With capacity two, the queue held both `s2` and `s3` while `s1` was
 running. The worker completed all four versions in order. In both cases
 `s4` completed before `w1` was released. All admitted work drained with
 zero discards.
@@ -213,10 +218,24 @@ zero discards.
 The extra queue space covered this particular burst. A consumer that
 requires every transition needs a way to retain or replay refused changes.
 
-The tests use real bounded mailboxes, controlled handler gates and a
-manually advanced clock. They check ordering and progress. They do not
-measure production latency, exercise a live registry or verify client
-receipt. The held serial controls come from the recorded hosted service.
+### Actors and channels under the same holds
+
+**Independent queues were sufficient for progress in all four cases.**
+The tests compared every observation and offer, including its tick and
+admission result, then checked completion order before release and after
+drain. Actors and channels agreed throughout. Both missed the same
+superseded change at capacity one.
+
+The shutdown checks held the first handler with a second change queued.
+A third offer returned full. After shutdown began, another offer returned
+stopped. Shutdown waited for the handler to resume and both accepted
+changes completed in order. The channel owner explicitly closed its writer
+and awaited the reader. The actor system handled those steps for its mailbox.
+
+These are ordering checks with a manually advanced clock. They establish
+no latency or resource advantage for either implementation. The serial
+controls come from the recorded hosted service. The paired tests exercise
+neither a live registry nor client receipt.
 
 ## Heartbeats in the dashboard's in-memory registry
 

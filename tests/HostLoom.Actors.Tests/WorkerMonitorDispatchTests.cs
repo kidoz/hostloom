@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Threading.Channels;
 using HostLoom.Actors;
 using Xunit;
 
@@ -20,6 +21,88 @@ public sealed class WorkerMonitorDispatchTests
     private sealed record Schedule(long[] TicksUs, Change[] Changes);
 
     private sealed record Offer(long Tick, Change Change, ActorAdmission Result);
+
+    // Both paths run the same gated handler. Only the queue and its owner differ.
+    private sealed class Workers : IAsyncDisposable
+    {
+        private readonly int _capacity;
+        private readonly ActorSystem? _actors;
+        private readonly List<(Channel<Change> Queue, Task Consumer)> _channels = [];
+        private bool _closed;
+
+        internal Workers(bool useActors, int capacity)
+        {
+            _capacity = capacity;
+            if (useActors)
+                _actors = new ActorSystem(2, capacity, Bound, Clock);
+        }
+
+        internal TestClock Clock { get; } = new();
+        internal long Queued =>
+            _actors?.Snapshot.Queued ?? _channels.Sum(c => c.Queue.Reader.Count);
+
+        internal Func<Change, ActorAdmission> Start(ActorTestProbe<Change, bool> handler)
+        {
+            if (_actors is not null)
+                return _actors.Spawn<Change, bool>(() => handler).Ref.TryTell;
+
+            var queue = Channel.CreateBounded<Change>(
+                new BoundedChannelOptions(_capacity)
+                {
+                    SingleReader = true,
+                    SingleWriter = true,
+                    FullMode = BoundedChannelFullMode.Wait,
+                }
+            );
+            _channels.Add((queue, ConsumeAsync()));
+            // The scanner is the only writer and closes admission after its last poll.
+            return change =>
+                queue.Writer.TryWrite(change) ? ActorAdmission.Accepted
+                : _closed ? ActorAdmission.Stopped
+                : ActorAdmission.Full;
+
+            async Task ConsumeAsync()
+            {
+                await foreach (var change in queue.Reader.ReadAllAsync(CancellationToken.None))
+                    await handler.ReceiveAsync(change, CancellationToken.None);
+            }
+        }
+
+        internal Task StopAsync()
+        {
+            if (_actors is not null)
+                return _actors.StopAsync(CancellationToken.None);
+            _closed = true;
+            foreach (var (queue, _) in _channels)
+                queue.Writer.TryComplete();
+            return Task.WhenAll(_channels.Select(c => c.Consumer));
+        }
+
+        internal void AssertDrained(int full, int stopped = 0)
+        {
+            if (_actors is not null)
+                Assert.Equal(
+                    default(ActorSnapshot) with
+                    {
+                        Full = full,
+                        Stopped = stopped,
+                    },
+                    _actors.Snapshot
+                );
+            else
+                Assert.All(
+                    _channels,
+                    c => Assert.True(c.Queue.Reader.Completion.IsCompletedSuccessfully)
+                );
+            Assert.Equal(0, Queued);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            var drain = _actors is null ? StopAsync() : _actors.DisposeAsync().AsTask();
+            await drain.WaitAsync(Bound, CancellationToken.None);
+        }
+    }
 
     private sealed class Dispatch
     {
@@ -86,7 +169,7 @@ public sealed class WorkerMonitorDispatchTests
     )
     {
         var schedule = await ReadScheduleAsync();
-        var run = await DispatchAsync(schedule, capacity, holdSecond);
+        var run = await CompareDispatchAsync(schedule, capacity, holdSecond);
         Assert.Equal(["s1", "s2", "s3", "s3", "s4", "s4"], run.SecondSnapshots);
         Assert.Equal(["s1", "s2", "s3"], run.SecondBeforeRelease.Select(c => c.Snapshot));
         Assert.Equal(schedule.Changes, run.Accepted.Select(o => o.Change));
@@ -116,7 +199,7 @@ public sealed class WorkerMonitorDispatchTests
         // Move only s4, leaving both worker holds and all six scan ticks identical.
         Assert.Equal(new Change("w2", "s4", 4_500_000), schedule.Changes[^1]);
         schedule.Changes[^1] = schedule.Changes[^1] with { SourceUs = 3_500_000 };
-        var run = await DispatchAsync(schedule, capacity, holdSecond: true);
+        var run = await CompareDispatchAsync(schedule, capacity, holdSecond: true);
 
         var s3 = schedule.Changes[3];
         var s4 = schedule.Changes[4];
@@ -138,14 +221,70 @@ public sealed class WorkerMonitorDispatchTests
         Assert.Equal(s4, run.SecondCompleted[^1]);
     }
 
-    private static async Task<Dispatch> DispatchAsync(
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopClosesAdmissionAndDrainsTheQueuedChange(bool useActors)
+    {
+        var changes = (await ReadScheduleAsync()).Changes.Where(c => c.Worker == "w2").ToArray();
+        await using var workers = new Workers(useActors, capacity: 1);
+        var completed = new ConcurrentQueue<Change>();
+        var handler = new ActorTestProbe<Change, bool>(
+            2,
+            Bound,
+            change =>
+            {
+                completed.Enqueue(change);
+                return true;
+            }
+        );
+        var offer = workers.Start(handler);
+        Task drain;
+        try
+        {
+            Assert.Equal(ActorAdmission.Accepted, offer(changes[0]));
+            await handler.WaitForFirstEntryAsync(Token);
+            Assert.Equal(ActorAdmission.Accepted, offer(changes[1]));
+            Assert.Equal(ActorAdmission.Full, offer(changes[2]));
+            drain = workers.StopAsync();
+            Assert.False(drain.IsCompleted);
+            Assert.Equal(ActorAdmission.Stopped, offer(changes[2]));
+            Assert.Equal(1, workers.Queued);
+            Assert.Empty(completed);
+        }
+        finally
+        {
+            handler.Release();
+        }
+        await drain.WaitAsync(Bound, Token);
+        Assert.Equal(changes[..2], completed);
+        workers.AssertDrained(full: 1, stopped: 1);
+    }
+
+    private static async Task<Dispatch> CompareDispatchAsync(
         Schedule schedule,
         int capacity,
         bool holdSecond
     )
     {
+        var actors = await DispatchAsync(schedule, capacity, holdSecond, useActors: true);
+        var channels = await DispatchAsync(schedule, capacity, holdSecond, useActors: false);
+        Assert.Equal(actors.Observations, channels.Observations);
+        Assert.Equal(actors.Offers, channels.Offers);
+        Assert.Equal(actors.SecondBeforeRelease, channels.SecondBeforeRelease);
+        Assert.Equal(actors.SecondCompleted, channels.SecondCompleted);
+        return actors;
+    }
+
+    private static async Task<Dispatch> DispatchAsync(
+        Schedule schedule,
+        int capacity,
+        bool holdSecond,
+        bool useActors
+    )
+    {
         var run = new Dispatch();
-        await using var kit = new ActorTestKit(2, capacity, Bound);
+        await using var workers = new Workers(useActors, capacity);
         var firstFinished = new TaskCompletionSource<Change>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -155,9 +294,10 @@ public sealed class WorkerMonitorDispatchTests
             c.Worker == "w2" && c.SourceUs <= schedule.TicksUs[3]
         );
         var caughtUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var (first, slow) = kit.SpawnProbe<Change, bool>(1, firstFinished.TrySetResult);
-        var (second, other) = kit.SpawnProbe<Change, bool>(
+        var slow = new ActorTestProbe<Change, bool>(1, Bound, firstFinished.TrySetResult);
+        var other = new ActorTestProbe<Change, bool>(
             4,
+            Bound,
             change =>
             {
                 secondFinished.Enqueue(change);
@@ -170,27 +310,31 @@ public sealed class WorkerMonitorDispatchTests
         );
         if (!holdSecond)
             other.Release();
+        var first = workers.Start(slow);
+        var second = workers.Start(other);
 
         var admitted = new Dictionary<string, string>(StringComparer.Ordinal);
         void AdvanceTo(long microseconds) =>
-            kit.AdvanceTime(TimeSpan.FromMicroseconds(microseconds) - kit.Clock.GetElapsedTime(0));
+            workers.Clock.Advance(
+                TimeSpan.FromMicroseconds(microseconds) - workers.Clock.GetElapsedTime(0)
+            );
 
         // One synchronous scan per tick. No handler completion is awaited by the scanner.
         void Scan(long tick)
         {
             AdvanceTo(tick);
-            kit.AdvanceTime(TimeSpan.FromMilliseconds(1)); // cleanup
-            OfferCurrent("w1", first.Ref);
-            OfferCurrent("w2", second.Ref);
+            workers.Clock.Advance(TimeSpan.FromMilliseconds(1)); // cleanup
+            OfferCurrent("w1", first);
+            OfferCurrent("w2", second);
 
-            void OfferCurrent(string worker, IActorRef<Change, bool> target)
+            void OfferCurrent(string worker, Func<Change, ActorAdmission> offer)
             {
-                kit.AdvanceTime(TimeSpan.FromMilliseconds(1)); // registry read
+                workers.Clock.Advance(TimeSpan.FromMilliseconds(1)); // registry read
                 var change = schedule.Changes.Last(c => c.Worker == worker && c.SourceUs <= tick);
                 run.Observations.Add(change);
                 if (admitted.GetValueOrDefault(worker) == change.Snapshot)
                     return;
-                var result = target.TryTell(change);
+                var result = offer(change);
                 run.Offers.Add(new Offer(tick, change, result));
                 // A refusal leaves the current snapshot eligible at the next scan.
                 if (result == ActorAdmission.Accepted)
@@ -211,7 +355,7 @@ public sealed class WorkerMonitorDispatchTests
             if (holdSecond)
             {
                 Assert.Empty(secondFinished);
-                Assert.Equal(capacity, kit.System.Snapshot.Queued);
+                Assert.Equal(capacity, workers.Queued);
                 other.Release();
                 await s2.Task.WaitAsync(Bound, Token);
             }
@@ -226,7 +370,7 @@ public sealed class WorkerMonitorDispatchTests
             await firstFinished.Task.WaitAsync(Bound, Token);
             Scan(ticks[4]);
             Scan(ticks[5]);
-            await kit.System.StopAsync(Token).WaitAsync(Bound, Token);
+            await workers.StopAsync().WaitAsync(Bound, Token);
         }
         finally
         {
@@ -243,13 +387,7 @@ public sealed class WorkerMonitorDispatchTests
             run.SecondCompleted
         );
         Assert.Equal(run.Offers.Count, run.Accepted.Count() + run.Refused.Count());
-        Assert.Equal(
-            default(ActorSnapshot) with
-            {
-                Full = run.Refused.Count(),
-            },
-            kit.System.Snapshot
-        );
+        workers.AssertDrained(run.Refused.Count());
         return run;
     }
 }

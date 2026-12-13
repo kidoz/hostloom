@@ -79,8 +79,8 @@ The [offline replay](../worker-monitor/README.md) shows how a slow
 notification delays later workers in a registry scan. It validates
 snapshot changes and reports time to notification completion from both
 poll start and worker observation. The [per-worker dispatch tests](../worker-monitor/README.md#bounded-per-worker-dispatch)
-use the same source schedule to check progress under a held send,
-mailbox refusal and drain.
+compare local actors with bounded channels on the same source schedule.
+They check progress under a held send, queue refusal and shutdown drain.
 
 ### Turn tracing
 
