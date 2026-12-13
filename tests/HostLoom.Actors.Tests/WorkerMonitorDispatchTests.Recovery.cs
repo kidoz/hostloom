@@ -71,7 +71,7 @@ public sealed partial class WorkerMonitorDispatchTests
             );
             return run.Scan(
                 timeUs,
-                registry ?? [peerState, changes.Last(c => c.SourceUs <= timeUs)],
+                () => registry ?? [peerState, changes.Last(c => c.SourceUs <= timeUs)],
                 Resolve
             );
         }

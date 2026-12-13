@@ -88,6 +88,8 @@ cover a discarded snapshot that stays current and one overtaken by a newer versi
 The [removal checks](../worker-monitor/README.md#removal-and-return-during-recovery)
 distinguish an interrupted scan from confirmed absence and verify a return
 with the same snapshot.
+The [drain checks](../worker-monitor/README.md#return-while-a-worker-is-draining)
+cover a worker returning while its previous instance still has queued work.
 
 ### Turn tracing
 

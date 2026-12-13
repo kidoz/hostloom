@@ -22,7 +22,11 @@ public sealed partial class WorkerMonitorDispatchTests
 
     private sealed record Offer(long Tick, Change Change, ActorAdmission Result);
 
-    private sealed record Worker(Func<Change, ActorAdmission> Offer, Task Completion);
+    private sealed record Worker(
+        Func<Change, ActorAdmission> Offer,
+        Task Completion,
+        Func<Task> StopAsync
+    );
 
     private static Channel<Change> CreateQueue(int capacity) =>
         Channel.CreateBounded<Change>(
@@ -67,18 +71,36 @@ public sealed partial class WorkerMonitorDispatchTests
             if (_actors is not null)
             {
                 var owner = _actors.Spawn<Change, bool>(() => handler);
-                return new Worker(owner.Ref.TryTell, owner.Completion);
+                return new Worker(
+                    owner.Ref.TryTell,
+                    owner.Completion,
+                    () => owner.StopAsync(CancellationToken.None)
+                );
             }
 
             var queue = CreateQueue(_capacity);
-            var faulted = false;
+            var stopped = false;
             var consumer = ConsumeAsync();
             _channels.Add((queue, consumer));
-            return new Worker(TryOffer, consumer);
+            return new Worker(
+                TryOffer,
+                consumer,
+                () =>
+                {
+                    Close();
+                    return consumer;
+                }
+            );
+
+            void Close()
+            {
+                Volatile.Write(ref stopped, true);
+                queue.Writer.TryComplete();
+            }
 
             ActorAdmission TryOffer(Change change) =>
                 queue.Writer.TryWrite(change) ? ActorAdmission.Accepted
-                : _closed || Volatile.Read(ref faulted) ? ActorAdmission.Stopped
+                : _closed || Volatile.Read(ref stopped) ? ActorAdmission.Stopped
                 : ActorAdmission.Full;
 
             async Task ConsumeAsync()
@@ -90,8 +112,7 @@ public sealed partial class WorkerMonitorDispatchTests
                 catch
                 {
                     // Stop new writes before accounting for all accepted but unstarted work.
-                    Volatile.Write(ref faulted, true);
-                    queue.Writer.TryComplete();
+                    Close();
                     while (queue.Reader.TryRead(out var pending))
                         _discarded.Enqueue(pending);
                     throw;
@@ -162,24 +183,40 @@ public sealed partial class WorkerMonitorDispatchTests
         private readonly Dictionary<string, (Worker Target, string Snapshot)> _admitted = new(
             StringComparer.Ordinal
         );
+        private readonly Dictionary<string, Task> _draining = new(StringComparer.Ordinal);
 
         internal string[] Scan(
             long tick,
-            IEnumerable<Change> registry,
+            Func<IEnumerable<Change>> readRegistry,
             Func<string, Worker> resolve
         )
         {
+            // Only reuse a key if its previous owner finished before this read began.
+            foreach (var (worker, drain) in _draining)
+                if (drain.IsCompletedSuccessfully)
+                    _draining.Remove(worker);
+
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var change in registry)
+            foreach (var change in readRegistry())
             {
                 seen.Add(change.Worker);
+                if (_draining.ContainsKey(change.Worker))
+                {
+                    Observations.Add(change);
+                    continue;
+                }
                 Observe(tick, change, resolve(change.Worker));
             }
 
             // Only a completed enumeration can establish that a previous worker is absent.
             var removed = _admitted.Keys.Where(worker => !seen.Contains(worker)).ToArray();
             foreach (var worker in removed)
+            {
+                var previous = _admitted[worker].Target;
                 _admitted.Remove(worker);
+                if (!previous.Completion.IsCompleted)
+                    _draining.Add(worker, previous.StopAsync());
+            }
             return removed;
         }
 

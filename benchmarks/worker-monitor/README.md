@@ -167,8 +167,7 @@ report admission immediately. Each channel has one reader that awaits
 the same handler used by the actor. A separate signal from the handler
 records completion of the simulated notification.
 
-Run the three recorded serial checks, four paired cases, two shutdown
-checks, five failure checks and six recovery checks from the repository root.
+Run all 26 dispatch checks from the repository root.
 
 ```sh
 dotnet test --project tests/HostLoom.Actors.Tests/HostLoom.Actors.Tests.csproj \
@@ -316,6 +315,34 @@ The failed reference stayed closed. The unchanged peer completed its
 original notification once. Shutdown waited for the replacement to
 finish `s2` and drain `s3` and `s4` in order. These tests cover a worker
 that had already terminated when the registry stopped listing it.
+
+### Return while a worker is draining
+
+The [drain tests](../../tests/HostLoom.Actors.Tests/WorkerMonitorDispatchTests.Drain.cs)
+hold `w2` inside its first notification, `s1`, with `s2` queued. A complete
+scan at 2,200 ms confirms removal. The scanner closes admission to that
+worker and tracks its completion without waiting inside the scan.
+
+At ticks 3 and 4 the registry yields `w2` at `s3` again. The scanner records
+both observations and defers dispatch for that key. Worker `w1` appears
+later in the scan and completes an update introduced at 2,900 ms while
+`w2` is still held. The original worker then finishes `s1` and `s2` in order.
+
+**Only a scan that begins after the old worker finishes can create its
+replacement.** Both local actors and bounded channels produced these
+results on the virtual clock.
+
+| Next action | Versions completed by the replacement |
+| --- | --- |
+| Read at 4,100 ms | `s3`, then `s4` |
+| Read at 4,900 ms | `s4` only |
+| Begin shutdown before releasing the old worker | No replacement. Shutdown waits for both accepted changes. |
+
+The registry changed to `s4` at 4,500 ms. The later read skipped `s3`
+because the scanner consults current state after the drain. The stale
+reference stayed closed even while the new handler was running. These
+checks cover successful drains under controlled holds. They provide no
+deadline for a stalled handler.
 
 ## Heartbeats in the dashboard's in-memory registry
 
