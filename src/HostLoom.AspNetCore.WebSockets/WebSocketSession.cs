@@ -34,7 +34,8 @@ internal sealed partial class WebSocketSession : IWebSocketSessionHandle
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _requests = [];
     private readonly ConcurrentDictionary<Guid, Task> _requestTasks = [];
     private readonly ConcurrentDictionary<Guid, SubscriptionState> _subscriptions = [];
-    private readonly ConcurrentDictionary<Guid, Task> _subscriptionTasks = [];
+    private readonly ConcurrentDictionary<SubscriptionState, Task> _subscriptionTasks = [];
+    private int _runningSnapshots;
     private readonly Lock _closeGate = new();
     private CloseRequest? _close;
     private ITimer? _closeTimeout;
@@ -315,14 +316,11 @@ internal sealed partial class WebSocketSession : IWebSocketSessionHandle
                     }
                 }
 
-                foreach (var subscription in _subscriptions.Values)
+                foreach (var streamId in _subscriptions.Keys)
                 {
-                    _registry.Unsubscribe(this, subscription.Topic, subscription.Key);
-                    subscription.Stop(_outbound.Release);
-                    WebSocketDiagnostics.SubscriptionRemoved(subscription.Topic);
+                    TryRemoveSubscription(streamId);
                 }
 
-                _subscriptions.Clear();
                 await Task.WhenAll([.. _subscriptionTasks.Values]).ConfigureAwait(false);
                 _outbound.Complete();
                 await Task.WhenAll([.. _requestTasks.Values]).ConfigureAwait(false);

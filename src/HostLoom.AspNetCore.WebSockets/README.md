@@ -214,11 +214,10 @@ unsubscribe cancels it. Other provider failures remove that subscription and ret
 stream ends with `snapshot_failed`, and sibling streams and the connection continue.
 
 Initialization as a whole, including every wait for credit, is bounded by
-`SnapshotInitializationTimeout` (30 seconds by default). A client that withholds credit cannot
-keep the provider's enumerator and its scoped services open for the life of the session: when the
-timeout elapses the subscription is removed, the provider is cancelled and disposed, and the
-stream ends with a `snapshot_stalled` fault. Size the timeout to the largest snapshot a slow but
-honest client must be able to drain.
+`SnapshotInitializationTimeout` (30 seconds by default). At the deadline the session drops
+buffered live events, cancels the provider and ends the subscription with `snapshot_stalled`.
+A provider that ignores cancellation keeps its scope and a snapshot slot until it returns.
+The connection can close while that cleanup is pending.
 
 ## Origin validation
 

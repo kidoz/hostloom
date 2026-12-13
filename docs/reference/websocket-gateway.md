@@ -109,8 +109,10 @@ are released afterward. Keyed subscriptions receive only values whose event key 
 subscriptions receive all provider values. A provider failure, or a value that encodes above
 `MaximumMessageSize`, removes only that subscription and returns `snapshot_failed`; cancellation
 is silent. Initialization, including every wait for credit, must finish within
-`SnapshotInitializationTimeout`; otherwise the subscription is removed, the provider is cancelled
-and disposed, and the stream ends with `snapshot_stalled`.
+`SnapshotInitializationTimeout` (30 seconds by default). At the deadline the session drops
+buffered live events, cancels the provider and ends the subscription with `snapshot_stalled`.
+A provider that ignores cancellation keeps its scope and a snapshot slot until it returns.
+The connection can close while that cleanup is pending.
 
 ## Middleware and endpoint
 

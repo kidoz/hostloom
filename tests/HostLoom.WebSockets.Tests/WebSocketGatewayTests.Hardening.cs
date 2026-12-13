@@ -460,6 +460,114 @@ public sealed partial class WebSocketGatewayTests
         await host.StopAsync(cancellationToken);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Snapshot_deadline_discards_buffered_events_even_if_provider_ends_normally_or_ignores_cancellation(
+        bool cooperative
+    )
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var snapshots = new DelayedSnapshot(cooperative);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddSingleton<IWebSocketTopicSnapshotProvider<StatusChanged>>(snapshots);
+        services
+            .AddHostLoom()
+            .UseInMemory()
+            .AddWebSocketGateway(options =>
+            {
+                options.RequireAuthenticatedUser = false;
+                options.SnapshotInitializationTimeout = TimeSpan.FromSeconds(5);
+            })
+            .AddTopic<StatusChanged>("status.changed", "status", value => value.Key)
+            .AddTopicSnapshot<StatusChanged, DelayedSnapshot>("status.changed");
+        await using var provider = services.BuildServiceProvider();
+        var protocol = new JsonWebSocketHubProtocol();
+        using var socket = new ScriptedWebSocket();
+        var session = provider
+            .GetRequiredService<WebSocketSessionFactory>()
+            .Create(socket, protocol, new ClaimsPrincipal());
+
+        Send(
+            socket,
+            protocol,
+            new HubFrame
+            {
+                Kind = HubFrameKind.Subscribe,
+                StreamId = Stream(79),
+                Topic = "status.changed",
+                Key = "customer-1",
+                Credit = 1,
+            }
+        );
+        var run = session.RunAsync(cancellationToken);
+        _ = await socket.ReadSentAsync(cancellationToken);
+        _ = await socket.ReadSentAsync(cancellationToken);
+
+        var bound = TimeSpan.FromSeconds(5);
+        try
+        {
+            await snapshots.Started.Task.WaitAsync(bound, cancellationToken);
+            Assert.True(
+                session.TryQueueEvent(
+                    "status.changed",
+                    "customer-1",
+                    "customer-1",
+                    "{}"u8.ToArray(),
+                    Guid.NewGuid(),
+                    1
+                )
+            );
+            clock.Advance(TimeSpan.FromSeconds(5));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(bound);
+            var fault = await ReadFrameAsync(socket, protocol, deadline.Token);
+            Assert.Equal(HubFrameKind.Fault, fault.Kind);
+            Assert.Equal(HubFaultCodes.SnapshotStalled, fault.Code);
+            socket.EnqueueClose();
+            await run.WaitAsync(bound, cancellationToken);
+        }
+        finally
+        {
+            snapshots.Release.TrySetResult();
+            await snapshots.Finished.Task.WaitAsync(bound, cancellationToken);
+        }
+    }
+
+    private sealed class DelayedSnapshot(bool cooperative)
+        : IWebSocketTopicSnapshotProvider<StatusChanged>
+    {
+        public TaskCompletionSource Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Finished { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async IAsyncEnumerable<StatusChanged> GetSnapshotAsync(
+            WebSocketTopicSnapshotContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default
+        )
+        {
+            Started.SetResult();
+            try
+            {
+                await Release.Task.WaitAsync(
+                    cooperative ? cancellationToken : CancellationToken.None
+                );
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            finally
+            {
+                Finished.SetResult();
+            }
+            yield break;
+        }
+    }
+
     [Fact]
     public async Task Snapshot_initialization_faults_when_credit_is_withheld_past_the_timeout()
     {
