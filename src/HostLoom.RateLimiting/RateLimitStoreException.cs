@@ -11,6 +11,9 @@ public enum RateLimitFailureKind
 
     /// <summary>Another backend or protocol failure.</summary>
     Other,
+
+    /// <summary>No space is available for a new partition.</summary>
+    Capacity,
 }
 
 /// <summary>A store operation failed without producing a usable rate-limit decision.</summary>

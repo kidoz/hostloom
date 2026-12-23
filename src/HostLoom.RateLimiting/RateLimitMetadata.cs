@@ -5,6 +5,12 @@ namespace HostLoom.RateLimiting;
 /// <summary>Additional lease metadata supplied by HostLoom rate limiters.</summary>
 public static class RateLimitMetadata
 {
+    /// <summary>Name of <see cref="FailureKind"/>.</summary>
+    public const string FailureKindName = "HostLoom.RateLimiting.FailureKind";
+
+    /// <summary>Store failure that caused an unavailable or degraded lease.</summary>
+    public static readonly MetadataName<RateLimitFailureKind> FailureKind = new(FailureKindName);
+
     /// <summary>Name of <see cref="Unavailable"/>.</summary>
     public const string UnavailableName = "HostLoom.RateLimiting.Unavailable";
 

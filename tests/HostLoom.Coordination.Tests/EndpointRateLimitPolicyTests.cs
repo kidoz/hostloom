@@ -108,6 +108,22 @@ public sealed class EndpointRateLimitPolicyTests
     }
 
     [Fact]
+    public async Task FullStore_RejectsNewTenantWith503AndExhaustedTenantWith429()
+    {
+        await using var app = await StartAsync(store: null);
+        var north = new ClaimsPrincipal(Identity("north"));
+        var south = new ClaimsPrincipal(Identity("south"));
+        Assert.Equal(200, (await SendAsync(app, principal: north)).StatusCode);
+        var full = await SendAsync(app, principal: south);
+        Assert.Equal(503, full.StatusCode);
+        Assert.False(full.Headers.ContainsKey("Retry-After"));
+        Assert.False(full.Headers.ContainsKey("X-Action"));
+        var exhausted = await SendAsync(app, principal: north);
+        Assert.Equal(429, exhausted.StatusCode);
+        Assert.True(exhausted.Headers.ContainsKey("Retry-After"));
+    }
+
+    [Fact]
     public async Task CanceledRequest_AfterStoreDispatchDoesNotRetry()
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
@@ -226,7 +242,7 @@ public sealed class EndpointRateLimitPolicyTests
         );
 
     private static async Task<WebApplication> StartAsync(
-        TestStore store,
+        TestStore? store,
         bool trustIngress = false,
         RateLimitUnavailableBehavior behavior = RateLimitUnavailableBehavior.Deny
     )
@@ -235,18 +251,21 @@ public sealed class EndpointRateLimitPolicyTests
         builder.WebHost.UseTestServer();
         foreach (var name in new[] { "orders-read", "auth" })
         {
-            builder.Services.AddKeyedSingleton(name, store);
-            var profile = builder
-                .Services.AddHostLoomRateLimiting(
-                    name,
-                    o =>
-                    {
-                        o.Namespace = "orders";
-                        o.OnUnavailable = behavior;
-                        o.TokenBucket.ReplenishmentPeriod = TimeSpan.FromHours(1);
-                    }
-                )
-                .UseStore<TestStore>("test");
+            if (store is not null)
+                builder.Services.AddKeyedSingleton(name, store);
+            var profile = builder.Services.AddHostLoomRateLimiting(
+                name,
+                o =>
+                {
+                    o.Namespace = "orders";
+                    o.OnUnavailable = behavior;
+                    o.TokenBucket.ReplenishmentPeriod = TimeSpan.FromHours(1);
+                }
+            );
+            if (store is null)
+                profile.UseInMemory(maxPartitions: 1);
+            else
+                profile.UseStore<TestStore>("test");
             if (name == "orders-read")
                 profile.AddTenantRateLimitPolicy(ClaimType);
             else

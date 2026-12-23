@@ -100,9 +100,14 @@ public sealed class DistributedRateLimiter : RateLimiter
         var started = RateLimitingDiagnostics.Timestamp();
         try
         {
-            var decision = await _store
-                .AcquireAsync(storeKey, _options.TokenBucket, permitCount, cancellationToken)
-                .ConfigureAwait(false);
+            RateLimitDecision? result = _store is InMemoryRateLimitStore local
+                ? local.TryAcquire(storeKey, _options.TokenBucket, permitCount, cancellationToken)
+                : await _store
+                    .AcquireAsync(storeKey, _options.TokenBucket, permitCount, cancellationToken)
+                    .ConfigureAwait(false);
+            if (result is not { } decision)
+                return StoreFailure(RateLimitFailureKind.Capacity, started);
+
             RateLimitingDiagnostics.Record(
                 Namespace,
                 decision.IsAcquired ? "acquired" : "rejected",
@@ -110,37 +115,35 @@ public sealed class DistributedRateLimiter : RateLimiter
                 failureKind: null
             );
             return decision.IsAcquired
-                ? DistributedRateLimitLease.Acquired(decision, degraded: false)
+                ? DistributedRateLimitLease.Acquired(decision)
                 : DistributedRateLimitLease.Rejected(decision);
         }
         catch (RateLimitStoreException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            var behavior = _options.OnUnavailable;
-            RateLimitingDiagnostics.Record(
-                Namespace,
-                behavior == RateLimitUnavailableBehavior.Allow ? "degraded" : "unavailable",
-                RateLimitingDiagnostics.Elapsed(started),
-                exception.Kind switch
-                {
-                    RateLimitFailureKind.Unavailable => "unavailable",
-                    RateLimitFailureKind.Timeout => "timeout",
-                    _ => "other",
-                }
-            );
-            LogFailure(exception, behavior);
-            return behavior == RateLimitUnavailableBehavior.Allow
-                ? DistributedRateLimitLease.Acquired(
-                    new RateLimitDecision(true, 0, TimeSpan.Zero),
-                    degraded: true
-                )
-                : DistributedRateLimitLease.Unavailable();
+            return StoreFailure(exception.Kind, started);
         }
     }
 
-    private void LogFailure(
-        RateLimitStoreException exception,
-        RateLimitUnavailableBehavior behavior
-    )
+    private DistributedRateLimitLease StoreFailure(RateLimitFailureKind kind, long started)
+    {
+        var allow = _options.OnUnavailable == RateLimitUnavailableBehavior.Allow;
+        RateLimitingDiagnostics.Record(
+            Namespace,
+            allow ? "degraded" : "unavailable",
+            RateLimitingDiagnostics.Elapsed(started),
+            kind switch
+            {
+                RateLimitFailureKind.Unavailable => "unavailable",
+                RateLimitFailureKind.Timeout => "timeout",
+                RateLimitFailureKind.Capacity => "capacity",
+                _ => "other",
+            }
+        );
+        LogFailure(kind);
+        return DistributedRateLimitLease.StoreFailure(kind, allow);
+    }
+
+    private void LogFailure(RateLimitFailureKind kind)
     {
         if (_logger is null || !_logger.IsEnabled(LogLevel.Warning))
         {
@@ -156,12 +159,22 @@ public sealed class DistributedRateLimiter : RateLimiter
             }
 
             _lastWarning = now;
+            if (kind == RateLimitFailureKind.Capacity)
+            {
+                _logger.LogWarning(
+                    StoreFailed,
+                    "Rate-limit store is full. Applying {Behavior} behavior.",
+                    _options.OnUnavailable
+                );
+                return;
+            }
+
             _logger.LogWarning(
                 StoreFailed,
                 "Rate-limit store failed ({Failure}, {ExceptionType}); applying {Behavior} behavior.",
-                exception.Kind,
-                exception.GetType().Name,
-                behavior
+                kind,
+                nameof(RateLimitStoreException),
+                _options.OnUnavailable
             );
         }
     }

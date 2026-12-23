@@ -14,15 +14,10 @@ internal sealed class DistributedRateLimitLease : RateLimitLease
 
     public override IEnumerable<string> MetadataNames => _metadata.Keys;
 
-    public static DistributedRateLimitLease Acquired(RateLimitDecision decision, bool degraded)
+    public static DistributedRateLimitLease Acquired(RateLimitDecision decision)
     {
         var lease = new DistributedRateLimitLease(true);
         lease._metadata[RateLimitMetadata.RemainingPermitsName] = decision.RemainingPermits;
-        if (degraded)
-        {
-            lease._metadata[RateLimitMetadata.DegradedName] = true;
-        }
-
         return lease;
     }
 
@@ -38,10 +33,19 @@ internal sealed class DistributedRateLimitLease : RateLimitLease
         return lease;
     }
 
-    public static DistributedRateLimitLease Unavailable()
+    public static DistributedRateLimitLease StoreFailure(RateLimitFailureKind kind, bool allow)
     {
-        var lease = new DistributedRateLimitLease(false);
-        lease._metadata[RateLimitMetadata.UnavailableName] = true;
+        var lease = new DistributedRateLimitLease(allow);
+        lease._metadata[RateLimitMetadata.FailureKindName] = kind;
+        if (allow)
+        {
+            lease._metadata[RateLimitMetadata.DegradedName] = true;
+            lease._metadata[RateLimitMetadata.RemainingPermitsName] = 0;
+        }
+        else
+        {
+            lease._metadata[RateLimitMetadata.UnavailableName] = true;
+        }
         return lease;
     }
 

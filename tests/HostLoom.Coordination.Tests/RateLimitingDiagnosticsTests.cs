@@ -10,6 +10,64 @@ namespace HostLoom.Tests;
 [CollectionDefinition(nameof(RateLimitingDiagnosticsTests), DisableParallelization = true)]
 public sealed class RateLimitingDiagnosticsTests
 {
+    [Theory]
+    [InlineData(RateLimitUnavailableBehavior.Deny, "unavailable")]
+    [InlineData(RateLimitUnavailableBehavior.Allow, "degraded")]
+    public async Task Capacity_ReportsOnlyBoundedTags(
+        RateLimitUnavailableBehavior behavior,
+        string outcome
+    )
+    {
+        var clock = new Conformance.ManualTimeProvider();
+        using var limiter = new DistributedRateLimiter(
+            new RateLimitingOptions { Namespace = "orders", OnUnavailable = behavior },
+            "catalog",
+            new InMemoryRateLimitStore(1, clock),
+            clock
+        );
+        var cancellation = TestContext.Current.CancellationToken;
+        using var first = await limiter.AcquirePartitionAsync("north", 1, cancellation);
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter.Name == RateLimitingDiagnostics.MeterName)
+                current.EnableMeasurementEvents(instrument);
+        };
+        var measurements = new Dictionary<string, KeyValuePair<string, object?>[]>(
+            StringComparer.Ordinal
+        );
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, tags, _) =>
+            {
+                Assert.Equal(1, value);
+                measurements.Add(instrument.Name, tags.ToArray());
+            }
+        );
+        listener.SetMeasurementEventCallback<double>(
+            (instrument, _, tags, _) => measurements.Add(instrument.Name, tags.ToArray())
+        );
+        listener.Start();
+        using var full = await limiter.AcquirePartitionAsync("south", 1, cancellation);
+        Assert.Equal(3, measurements.Count);
+        foreach (
+            var name in new[]
+            {
+                "hostloom.ratelimit.acquisitions",
+                "hostloom.ratelimit.acquire.duration",
+                "hostloom.ratelimit.store.errors",
+            }
+        )
+        {
+            var tags = measurements[name].ToDictionary(StringComparer.Ordinal);
+            Assert.Equal(2, tags.Count);
+            Assert.Equal("orders", tags[RateLimitingDiagnostics.NamespaceTag]);
+            if (name == "hostloom.ratelimit.store.errors")
+                Assert.Equal("capacity", tags[RateLimitingDiagnostics.FailureKindTag]);
+            else
+                Assert.Equal(outcome, tags[RateLimitingDiagnostics.OutcomeTag]);
+        }
+    }
+
     [Fact]
     public async Task KernelAndHttpMeters_EmitAcquisitionMeasurements()
     {
