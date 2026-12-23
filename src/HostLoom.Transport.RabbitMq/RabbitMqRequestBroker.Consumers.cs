@@ -280,8 +280,7 @@ public sealed partial class RabbitMqRequestBroker
                     tag = _consumerTag;
                 }
 
-                var delay = until - _broker._clock.GetUtcNow();
-                if (delay <= TimeSpan.Zero)
+                if (until <= _broker._clock.GetUtcNow())
                 {
                     return;
                 }
@@ -308,7 +307,9 @@ public sealed partial class RabbitMqRequestBroker
 
                 try
                 {
-                    await Task.Delay(delay, _broker._clock, Stopping).ConfigureAwait(false);
+                    await ReceivePause
+                        .WaitUntilAsync(until, _broker._clock, Stopping)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {

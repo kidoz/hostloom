@@ -104,6 +104,52 @@ public sealed class KafkaConsumerLoopTests
         Assert.NotEmpty(log.Seeks);
     }
 
+    [Theory(Timeout = 30_000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_long_pause_keeps_the_offset_until_resume_or_shutdown(bool stop)
+    {
+        var clock = new TestClock();
+        var log = new PartitionLog("requests", 1);
+        var seen = 0;
+        var resume = clock.GetUtcNow().AddDays(60);
+        var advance = Task.CompletedTask;
+        await using (
+            Start(
+                log,
+                (_, _) =>
+                {
+                    if (Interlocked.Increment(ref seen) == 1)
+                        throw new ReceiveSuspendedException("requests", null, resume);
+                    return ValueTask.CompletedTask;
+                },
+                timeProvider: clock
+            )
+        )
+        {
+            await TestWait.WaitUntilAsync(() => clock.PendingTimers == 1);
+            clock.Advance(TimeSpan.FromDays(50));
+            await TestWait.WaitUntilAsync(() => clock.PendingTimersDueAt(resume) == 1);
+            Assert.Empty(log.Commits);
+            Assert.Empty(log.Seeks);
+            if (!stop)
+            {
+                // The timer can resume the loop inline. After the commit the fake
+                // consumer blocks in Consume until disposal cancels it.
+                advance = Task.Run(
+                    () => clock.Advance(TimeSpan.FromDays(10)),
+                    TestContext.Current.CancellationToken
+                );
+                await TestWait.WaitUntilAsync(() => log.Commits.Count == 1);
+            }
+        }
+        await advance.WaitAsync(TestContext.Current.CancellationToken);
+        await TestWait.WaitUntilAsync(() => clock.PendingTimers == 0);
+        Assert.Equal(stop ? 1 : 2, Volatile.Read(ref seen));
+        Assert.Equal(stop ? 0 : 1, log.Seeks.Count);
+        Assert.Equal(stop ? 0 : 1, log.Commits.Count);
+    }
+
     [Fact]
     public async Task Failed_record_is_redelivered_before_any_later_record_commits()
     {
@@ -634,7 +680,8 @@ public sealed class KafkaConsumerLoopTests
         PartitionLog log,
         Func<ConsumeResult<string, byte[]>, CancellationToken, ValueTask> handler,
         bool retryIndefinitely = false,
-        string? recoveryFailure = null
+        string? recoveryFailure = null,
+        TimeProvider? timeProvider = null
     )
     {
         var consumer = Substitute.For<IConsumer<string, byte[]>>();
@@ -672,7 +719,8 @@ public sealed class KafkaConsumerLoopTests
             NullLogger.Instance,
             TimeSpan.FromMilliseconds(1),
             commitOnSuccess: true,
-            retryIndefinitely: retryIndefinitely
+            retryIndefinitely: retryIndefinitely,
+            timeProvider: timeProvider
         );
     }
 

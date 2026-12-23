@@ -4,6 +4,7 @@
     <PackageId>HostLoom.Transport.InMemory</PackageId>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/ReceivePause.cs" Link="Internal/ReceivePause.cs" />
     <ProjectReference Include="../HostLoom/HostLoom.csproj" />
   </ItemGroup>
   <ItemGroup>

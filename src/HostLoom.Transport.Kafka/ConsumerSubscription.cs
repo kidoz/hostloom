@@ -463,17 +463,15 @@ internal sealed class ConsumerSubscription : IAsyncDisposable
             }
             if (pause)
             {
-                var delay = suspended.ResumeAt - _clock.GetUtcNow();
-                if (delay > TimeSpan.Zero)
+                try
                 {
-                    try
-                    {
-                        await Task.Delay(delay, _clock, _stopping.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return false;
-                    }
+                    await ReceivePause
+                        .WaitUntilAsync(suspended.ResumeAt, _clock, _stopping.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+                {
+                    return false;
                 }
             }
         }

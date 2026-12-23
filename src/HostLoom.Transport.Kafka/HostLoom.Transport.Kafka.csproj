@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Confluent.Kafka" />
+    <Compile Include="../Shared/ReceivePause.cs" Link="Internal/ReceivePause.cs" />
     <ProjectReference Include="../HostLoom/HostLoom.csproj" />
   </ItemGroup>
   <ItemGroup>

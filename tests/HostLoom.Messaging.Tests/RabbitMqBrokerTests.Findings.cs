@@ -7,6 +7,32 @@ namespace HostLoom.Tests;
 
 public sealed partial class RabbitMqBrokerTests
 {
+    [Fact(Timeout = 30_000)]
+    public async Task A_long_pause_restores_consumption_only_after_the_deadline()
+    {
+        var clock = new TestClock();
+        var rabbit = new FakeRabbit();
+        var logger = new RecordingLogger<RabbitMqRequestBroker>();
+        await using var broker = CreateLogged(rabbit, logger, clock, UniqueClient());
+        var resume = clock.GetUtcNow().AddDays(60);
+        await using var subscription = await StartConsumerAsync(
+            broker,
+            false,
+            (_, _) => throw new ReceiveSuspendedException("catalog", null, resume)
+        );
+        var original = rabbit.Channels[0];
+        await original
+            .DeliverAsync("c1", "amq.gen-reply", [1])
+            .WaitAsync(Bound, TestContext.Current.CancellationToken);
+        await TestWait.WaitUntilAsync(() => clock.PendingTimers == 1);
+        clock.Advance(TimeSpan.FromDays(50));
+        await TestWait.WaitUntilAsync(() => clock.PendingTimersDueAt(resume) == 1);
+        Assert.Single(rabbit.Channels);
+        clock.Advance(TimeSpan.FromDays(10));
+        await TestWait.WaitUntilAsync(() => logger.Has(new EventId(1412)));
+        Assert.Equal(2, rabbit.Channels.Count);
+    }
+
     [Theory(Timeout = 30_000)]
     [InlineData(false)]
     [InlineData(true)]

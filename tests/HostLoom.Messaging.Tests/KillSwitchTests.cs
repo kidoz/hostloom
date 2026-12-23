@@ -22,6 +22,47 @@ public sealed class KillSwitchTests
         );
     }
 
+    [Theory(Timeout = 30_000)]
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    [InlineData(false, 60)]
+    public async Task Paused_requests_release_the_timer_when_the_caller_leaves(
+        bool cancel,
+        int days
+    )
+    {
+        var clock = new TestClock();
+        var token = TestContext.Current.CancellationToken;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(token);
+        await using var broker = new InMemoryRequestBroker(null, clock);
+        var attempts = 0;
+        RequestFrameHandler refuse = (_, _) =>
+        {
+            Interlocked.Increment(ref attempts);
+            throw new ReceiveSuspendedException("catalog", null, clock.GetUtcNow().AddDays(days));
+        };
+        await using var listener = await broker.ListenAsync("catalog", refuse, token);
+        var timeout = TimeSpan.FromSeconds(10);
+        var request = broker
+            .RequestAsync("catalog", new byte[1], Guid.NewGuid(), timeout, caller.Token)
+            .AsTask();
+        await TestWait.WaitUntilAsync(() => clock.PendingTimers == 2 || request.IsCompleted);
+        if (cancel)
+        {
+            await caller.CancelAsync();
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+            Assert.Equal(caller.Token, error.CancellationToken);
+        }
+        else
+        {
+            clock.Advance(timeout);
+            await Assert.ThrowsAsync<RequestTimeoutException>(() => request);
+        }
+        await TestWait.WaitUntilAsync(() => clock.PendingTimers == 0);
+        clock.Advance(TimeSpan.FromDays(days));
+        Assert.Equal(1, Volatile.Read(ref attempts));
+    }
+
     [Fact]
     public async Task A_request_waiting_before_the_switch_is_deferred_if_another_request_trips_it()
     {

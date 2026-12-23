@@ -463,7 +463,7 @@ public sealed class InMemoryRequestBroker
             // A listener that has begun to stop counts as none.
             if (_handlers.TryGetValue(address, out var subscription) && subscription.TryEnter())
             {
-                _ = DeliverRequestAsync(subscription, request.ToArray(), reply);
+                _ = DeliverRequestAsync(subscription, request.ToArray(), reply, pending);
             }
 
             return await pending.ConfigureAwait(false);
@@ -487,14 +487,15 @@ public sealed class InMemoryRequestBroker
     private async Task DeliverRequestAsync(
         RequestSubscription subscription,
         byte[] request,
-        TaskCompletionSource<ReadOnlyMemory<byte>> reply
+        TaskCompletionSource<ReadOnlyMemory<byte>> reply,
+        Task pending
     )
     {
         try
         {
             // A handler may do synchronous work before yielding its first incomplete await.
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            var response = await RunRequestAsync(subscription, request, reply)
+            var response = await RunRequestAsync(subscription, request, pending)
                 .ConfigureAwait(false);
             if (response is null)
             {
@@ -527,7 +528,7 @@ public sealed class InMemoryRequestBroker
     private async Task<ReadOnlyMemory<byte>?> RunRequestAsync(
         RequestSubscription subscription,
         byte[] request,
-        TaskCompletionSource<ReadOnlyMemory<byte>> reply
+        Task pending
     )
     {
         while (true)
@@ -544,20 +545,21 @@ public sealed class InMemoryRequestBroker
             }
             catch (ReceiveSuspendedException suspended)
             {
-                var delay = suspended.ResumeAt - _clock.GetUtcNow();
-                if (delay > TimeSpan.Zero)
-                {
-                    try
-                    {
-                        await Task.Delay(delay, _clock, subscription.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return null;
-                    }
-                }
+                // Only an unaccepted request waits on the caller's budget. A handler
+                // that has started still sees just the listener lifetime token.
+                if (pending.IsCompleted || subscription.Token.IsCancellationRequested)
+                    return null;
 
-                if (!_waiting.ContainsKey(reply) || subscription.Token.IsCancellationRequested)
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(
+                    subscription.Token
+                );
+                var pause = ReceivePause.WaitUntilAsync(suspended.ResumeAt, _clock, waiting.Token);
+                if (await Task.WhenAny(pause, pending).ConfigureAwait(false) == pending)
+                {
+                    await waiting.CancelAsync().ConfigureAwait(false);
+                }
+                await pause.ConfigureAwait(false);
+                if (pending.IsCompleted || subscription.Token.IsCancellationRequested)
                 {
                     return null;
                 }
