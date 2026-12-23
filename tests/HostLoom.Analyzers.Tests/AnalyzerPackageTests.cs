@@ -9,6 +9,15 @@ public sealed class AnalyzerPackageTests
 {
     private const string TestVersion = "1.0.0-test";
 
+    private const string ConsumerGlobalJson = """
+        {
+          "sdk": {
+            "version": "10.0.100",
+            "rollForward": "latestFeature"
+          }
+        }
+        """;
+
     [Fact]
     public async Task Package_loads_without_runtime_assets_or_dependencies()
     {
@@ -156,6 +165,7 @@ public sealed class AnalyzerPackageTests
         string projectPath = Path.Combine(consumerDirectory, "Consumer.csproj");
         string sourcePath = Path.Combine(consumerDirectory, "Consumer.cs");
         string nugetConfigPath = Path.Combine(consumerDirectory, "NuGet.config");
+        string globalJsonPath = Path.Combine(consumerDirectory, "global.json");
 
         var project = new XDocument(
             new XElement(
@@ -216,7 +226,8 @@ public sealed class AnalyzerPackageTests
                 )
             )
         );
-
+        // Build the net10.0 consumer with a .NET 10 SDK so its bundled targeting packs are
+        // used instead of downloading them from the local-only package source.
         await File.WriteAllTextAsync(
                 projectPath,
                 project.ToString(),
@@ -226,6 +237,12 @@ public sealed class AnalyzerPackageTests
         await File.WriteAllTextAsync(
                 nugetConfigPath,
                 nugetConfig.ToString(),
+                TestContext.Current.CancellationToken
+            )
+            .ConfigureAwait(true);
+        await File.WriteAllTextAsync(
+                globalJsonPath,
+                ConsumerGlobalJson,
                 TestContext.Current.CancellationToken
             )
             .ConfigureAwait(true);
@@ -252,6 +269,15 @@ public sealed class AnalyzerPackageTests
             WorkingDirectory = workingDirectory,
         };
         process.StartInfo.Environment["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
+        // The test host runs under the repository SDK. Drop inherited MSBuild paths so the
+        // consumer's global.json selects its own SDK and bundled targeting packs.
+        foreach (string name in process.StartInfo.Environment.Keys.ToArray())
+        {
+            if (name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase))
+            {
+                process.StartInfo.Environment.Remove(name);
+            }
+        }
         foreach (string argument in arguments)
         {
             process.StartInfo.ArgumentList.Add(argument);
