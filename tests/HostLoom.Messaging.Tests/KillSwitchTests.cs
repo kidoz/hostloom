@@ -13,6 +13,16 @@ namespace HostLoom.Tests;
 public sealed class KillSwitchTests
 {
     [Fact]
+    public void The_trip_threshold_must_be_a_number()
+    {
+        var interval = TimeSpan.FromMinutes(1);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            "tripThreshold",
+            () => new KillSwitchPolicy(1, double.NaN, interval, interval)
+        );
+    }
+
+    [Fact]
     public async Task A_request_waiting_before_the_switch_is_deferred_if_another_request_trips_it()
     {
         var token = TestContext.Current.CancellationToken;

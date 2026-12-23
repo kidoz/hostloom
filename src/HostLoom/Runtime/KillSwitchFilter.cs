@@ -17,7 +17,7 @@ public sealed class KillSwitchPolicy
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(activationThreshold, 1);
-        if (tripThreshold is <= 0 or > 1)
+        if (!double.IsFinite(tripThreshold) || tripThreshold is <= 0 or > 1)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(tripThreshold),
