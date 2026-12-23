@@ -90,6 +90,57 @@ public sealed class StreamRequestTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Early_exit_disposes_the_iterator_and_scope_even_when_cancellation_throws(
+        bool failDisposal
+    )
+    {
+        var log = new List<string>();
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(log);
+        builder.Services.AddScoped(_ => new CatalogScope(log)
+        {
+            OnDisposed = failDisposal
+                ? () => throw new IOException("Scope disposal failed.")
+                : null,
+        });
+        builder
+            .Services.AddHostLoom()
+            .UseInMemory()
+            .AddStreamHandler<ListCatalog, string, ThrowingCancellationHandler>("catalog");
+        using var host = builder.Build();
+        var token = TestContext.Current.CancellationToken;
+        await host.StartAsync(token);
+        var client = host.Services.GetRequiredService<IStreamRequestClient<ListCatalog, string>>();
+
+        var error = await Assert.ThrowsAsync<AggregateException>(async () =>
+        {
+            await foreach (
+                var item in client.StreamAsync(
+                    "catalog",
+                    new ListCatalog("eu"),
+                    cancellationToken: token
+                )
+            )
+            {
+                Assert.Equal("books", item);
+                break;
+            }
+        });
+        Assert.Equal(failDisposal ? 2 : 1, error.InnerExceptions.Count);
+        Assert.Contains(error.InnerExceptions, exception => exception is InvalidOperationException);
+        if (failDisposal)
+            Assert.Contains(error.InnerExceptions, exception => exception is IOException);
+        Assert.Collection(
+            log,
+            entry => Assert.StartsWith("created:", entry, StringComparison.Ordinal),
+            entry => Assert.Equal("iterator disposed", entry),
+            entry => Assert.StartsWith("disposed:", entry, StringComparison.Ordinal)
+        );
+    }
+
     [Fact]
     public async Task Handler_exception_reaches_the_caller_unchanged()
     {
@@ -343,7 +394,36 @@ public sealed class StreamRequestTests
 
         public int Id { get; }
 
-        public void Dispose() => _log.Add($"disposed:{Id}");
+        public Action? OnDisposed { get; init; }
+
+        public void Dispose()
+        {
+            _log.Add($"disposed:{Id}");
+            OnDisposed?.Invoke();
+        }
+    }
+
+    public sealed class ThrowingCancellationHandler(CatalogScope scope, List<string> log)
+        : IStreamRequestHandler<ListCatalog, string>
+    {
+        public async IAsyncEnumerable<string> HandleAsync(
+            ListCatalog request,
+            [EnumeratorCancellation] CancellationToken cancellationToken
+        )
+        {
+            using var registration = cancellationToken.Register(() =>
+                throw new InvalidOperationException($"Failed to cancel scope {scope.Id}.")
+            );
+            try
+            {
+                yield return "books";
+                await Task.CompletedTask;
+            }
+            finally
+            {
+                log.Add("iterator disposed");
+            }
+        }
     }
 
     public sealed class FailingCatalogHandler : IStreamRequestHandler<ListCatalog, string>

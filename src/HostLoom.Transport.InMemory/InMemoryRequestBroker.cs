@@ -261,9 +261,7 @@ public sealed class InMemoryRequestBroker
             {
                 try
                 {
-                    await delivery.CancelAsync().ConfigureAwait(false);
-                    if (enumerator is not null)
-                        await enumerator.DisposeAsync().ConfigureAwait(false);
+                    await CloseStreamAsync(delivery, enumerator).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -271,6 +269,27 @@ public sealed class InMemoryRequestBroker
                 }
             }
         }
+    }
+
+    private static async ValueTask CloseStreamAsync(
+        CancellationTokenSource delivery,
+        IAsyncEnumerator<object?>? enumerator
+    )
+    {
+        // Finish cancellation callbacks before disposing their scope. Defer
+        // propagating a callback failure until the iterator has been closed.
+        var cancellation = delivery.CancelAsync();
+        await cancellation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        try
+        {
+            if (enumerator is not null)
+                await enumerator.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception failure) when (cancellation.IsFaulted)
+        {
+            throw new AggregateException(cancellation.Exception!, failure).Flatten();
+        }
+        await cancellation.ConfigureAwait(false);
     }
 
     /// <summary>
