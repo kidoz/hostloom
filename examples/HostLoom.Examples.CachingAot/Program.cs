@@ -51,12 +51,24 @@ var second = new TieredCache(
 await using (second.ConfigureAwait(false))
 {
     var lookup = await second.TryGetAsync<Catalog>("catalog:eu").ConfigureAwait(false);
+    if (
+        !lookup.Found
+        || lookup.Tier != CacheTier.L2
+        || lookup.Value is not { Region: "eu", Categories: ["books", "music"] }
+    )
+    {
+        throw new InvalidOperationException("Serialized catalog L2 round trip failed.");
+    }
     Console.WriteLine($"second instance: found={lookup.Found} tier={lookup.Tier}");
 }
 
 var held = await distributedLock
     .ExecuteWithLockAsync("catalog:refresh", static _ => ValueTask.FromResult(true))
     .ConfigureAwait(false);
+if (!held)
+{
+    throw new InvalidOperationException("The catalog refresh lock was not acquired.");
+}
 Console.WriteLine($"lock executed: {held}");
 
 byte[] slidingPayload = [1, 2, 3, 4];
