@@ -48,10 +48,10 @@ public sealed class ProtobufWebSocketHubProtocol : IWebSocketHubProtocol
         [ProtoMember(1)]
         public HubFrameKind Kind { get; set; }
 
-        [ProtoMember(2)]
+        [ProtoMember(2, OverwriteList = true)]
         public byte[]? StreamId { get; set; }
 
-        [ProtoMember(3)]
+        [ProtoMember(3, OverwriteList = true)]
         public byte[]? SessionId { get; set; }
 
         [ProtoMember(4)]
@@ -72,7 +72,7 @@ public sealed class ProtobufWebSocketHubProtocol : IWebSocketHubProtocol
         [ProtoMember(9)]
         public long? Sequence { get; set; }
 
-        [ProtoMember(10)]
+        [ProtoMember(10, OverwriteList = true)]
         public byte[]? EventId { get; set; }
 
         [ProtoMember(11)]
@@ -81,7 +81,7 @@ public sealed class ProtobufWebSocketHubProtocol : IWebSocketHubProtocol
         [ProtoMember(12)]
         public string? Message { get; set; }
 
-        [ProtoMember(13)]
+        [ProtoMember(13, OverwriteList = true)]
         public byte[]? Payload { get; set; }
 
         [ProtoMember(14)]

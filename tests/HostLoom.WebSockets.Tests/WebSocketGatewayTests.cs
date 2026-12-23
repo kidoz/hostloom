@@ -603,6 +603,27 @@ public sealed partial class WebSocketGatewayTests
         _ = Assert.Throws<InvalidDataException>(() => protocol.Decode(new byte[] { 0x80 }));
     }
 
+    [Fact]
+    public void Protobuf_protocol_keeps_the_last_occurrence_of_a_repeated_bytes_field()
+    {
+        var protocol = new ProtobufWebSocketHubProtocol();
+        var first = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var second = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        byte[] frame =
+        [
+            // stream_id, wire type 2 (length-delimited), repeated twice.
+            0x12,
+            16,
+            .. first.ToByteArray(bigEndian: true),
+            0x12,
+            16,
+            .. second.ToByteArray(bigEndian: true),
+        ];
+
+        Assert.Equal(second, protocol.Decode(frame).StreamId);
+    }
+
     [Theory]
     [InlineData(MalformedProtobuf.NegativeLengthOfAnUnknownField)]
     [InlineData(MalformedProtobuf.NegativeLengthOfAKnownField)]
