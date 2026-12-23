@@ -8,6 +8,7 @@ are derived from release tags at publish time.
 
 ## [Unreleased]
 
+- Cap resident rate-limit partitions per store with `UseInMemory(maxPartitions: 50_000)` or `new InMemoryRateLimitStore(maxPartitions: 50_000)`. The default remains uncapped. If the store is full after expiry checks, active keys keep their balances and new keys follow `OnUnavailable`. Both denied and degraded leases report `RateLimitFailureKind.Capacity` through `RateLimitMetadata.FailureKind`.
 - Generic message names now omit assembly versions. Receivers accept older frames. Upgrade receivers first or enable `UseLegacyGenericMessageNames` during rollout. `AddMessageName<T>` registers explicit names and inbound aliases.
 - In-memory requests time out during synchronous handler work. WebSocket snapshot timeouts discard buffered events and end the stream even if a provider returns normally after cancellation.
 - Distributed cache payload limits now cover complete stored envelopes and tagged negative entries on reads and writes.
@@ -29,6 +30,8 @@ are derived from release tags at publish time.
 - Kafka rejects timestamped requests older than five minutes by default. Set `MaxRequestAge = null` for unbounded replay. Broker diagnostics warn about remote RabbitMQ guest accounts and Kafka SASL over plaintext.
 - Unknown request types produce bounded fault diagnostics and rate-limited warnings. Fault envelopes use the configured clock.
 - CI restores locked NuGet dependencies, runs Python checks, and validates packable APIs against release 0.22.1. Broker fixtures use immutable image digests.
+- Dependencies: `MessagePack` 4.1.2 (the `hostloom.msgpack.v1` wire format is unchanged), `StackExchange.Redis` 3.6.0, `RabbitMQ.Client` 7.3.1, `ValkeyDotNet` 1.3.0, `Microsoft.Extensions.*` 10.0.16, `protobuf-net` 3.4.68, `Serilog` 4.4.2, `CsCheck` 5.0.2, `xunit.v3` 4.0.4, and the FusionCache benchmark comparison 2.10.0.
+- Protocol Buffers WebSocket frames keep the last occurrence of a repeated byte field instead of appending, matching other implementations.
 
 ## [0.22.1] - 2026-11-20
 
