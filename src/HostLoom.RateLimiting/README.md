@@ -38,7 +38,12 @@ The default is uncapped. At the limit, an expired key can make room for a new ke
 keep their balances. If no space is available, the limiter reports `RateLimitFailureKind.Capacity`
 through `RateLimitMetadata.FailureKind` on both unavailable and degraded leases.
 
-The store receives fully prefixed `{namespace}:rate:{key}` keys. A rejected lease can contain
+The store receives `{namespace}:rate:{key}` for fixed buckets and
+`{namespace}:rate-partition:{profileLength}:{profile}:{partition}` for partitioned buckets.
+Both share the store's capacity. A zero-permit probe can create a bucket even though it
+consumes no permits. The cap counts resident keys. Memory usage also depends on key length.
+
+A rejected lease can contain
 `MetadataName.RetryAfter` and `RateLimitMetadata.RemainingPermits`. Store failure is different from
 quota exhaustion: `OnUnavailable = Deny` (the default) returns unavailable metadata, while explicit
 `Allow` admits work with degraded metadata. Caller cancellation propagates, and an ambiguous

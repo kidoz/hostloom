@@ -59,6 +59,36 @@ public sealed class BoundedRateLimitStoreTests
     }
 
     [Fact]
+    public async Task FixedBucketsAndPartitionProbes_ShareCapacityButKeepSeparateBalances()
+    {
+        var clock = new ManualTimeProvider();
+        var store = new InMemoryRateLimitStore(2, clock);
+        using var orders = new DistributedRateLimiter(Options(), "orders", store, clock);
+        using var catalog = new DistributedRateLimiter(Options(), "catalog", store, clock);
+
+        using var spent = await orders.AcquireAsync(2, Cancellation);
+        Assert.True(spent.IsAcquired);
+        using var probe = await orders.AcquirePartitionAsync("orders", 0, Cancellation);
+        Assert.True(probe.IsAcquired);
+        Assert.True(probe.TryGetMetadata(RateLimitMetadata.RemainingPermits, out var remaining));
+        Assert.Equal(2, remaining);
+        using var full = await catalog.AcquireAsync(1, Cancellation);
+        Assert.False(full.IsAcquired);
+        Assert.True(full.TryGetMetadata(RateLimitMetadata.FailureKind, out var kind));
+        Assert.Equal(RateLimitFailureKind.Capacity, kind);
+
+        // The full probe bucket expires first. The fixed bucket has refilled just one permit.
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        using var replacement = await catalog.AcquireAsync(1, Cancellation);
+        Assert.True(replacement.IsAcquired);
+        using var partial = await orders.AcquireAsync(2, Cancellation);
+        Assert.False(partial.IsAcquired);
+        Assert.True(partial.TryGetMetadata(MetadataName.RetryAfter, out var retry));
+        Assert.Equal(TimeSpan.FromMilliseconds(100), retry);
+        Assert.Equal(2, store.Count);
+    }
+
+    [Fact]
     public async Task Expiry_ReusesOnlyExpiredKeyBeforeNextSweepWithoutReadingCount()
     {
         var clock = new ManualTimeProvider();
