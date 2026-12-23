@@ -401,7 +401,17 @@ public sealed class DataGridSessionPressureTlsTests
         )
         {
             Assert.True(await _pacing.WaitForNextTickAsync(token));
-            return await client.ExecuteAsync(request, token);
+            var outcome = await client.ExecuteAsync(request, token);
+            if (outcome.Reply.Failure?.Code == DataGridClientFailureCode.OutcomeUnknown)
+            {
+                var attempts = outcome.Attempts.Select(attempt =>
+                    $"{attempt.MemberId} submitted={attempt.RequestSubmitted} reply={attempt.Reply?.Failure?.Code}"
+                );
+                TestContext.Current.TestOutputHelper!.WriteLine(
+                    $"{request.Kind} outcome unknown. Attempts {string.Join(", ", attempts)}. Members {string.Join(", ", Cluster.Nodes.Select(node => node?.Status))}"
+                );
+            }
+            return outcome;
         }
 
         internal async Task<long> Open(GridClient client, CancellationToken token)
