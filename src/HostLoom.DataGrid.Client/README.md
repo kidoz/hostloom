@@ -54,7 +54,8 @@ support the polling opcodes. Keep polling separate from histories submitted to
 
 `ExecuteAsync` admits at most eight concurrent calls, tries at most three physical exchanges
 and two redirects within five seconds, and permits two connection starts per second with burst
-two per client instance. Reconnect delay includes bounded jitter (50–500 ms); server hints may
+two per client instance. Waiting attempts share one refill timer. A cancelled waiter leaves
+the queue without consuming a token. Reconnect delay includes bounded jitter (50–500 ms); server hints may
 increase the delay within that bound. Routes and redirects stay within the configured members.
 Confirmed post-admission capacity failures are terminal. Pre-admission capacity and availability
 failures may retry. There is no alternate backend or local successful read fallback.

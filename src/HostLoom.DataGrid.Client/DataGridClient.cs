@@ -27,8 +27,7 @@ public sealed class DataGridClient : IAsyncDisposable
     private readonly CancellationTokenSource _disabled = new();
     private readonly object _sync = new();
     private Task? _shutdown;
-    private long _rateTime = TimeProvider.System.GetTimestamp();
-    private double _tokens = 2;
+    private readonly DataGridReconnectBudget _reconnect = new(TimeProvider.System);
     private int _preferred;
 
     [SuppressMessage(
@@ -236,7 +235,7 @@ public sealed class DataGridClient : IAsyncDisposable
                 attemptStarted = _history?.AttemptEvent();
                 try
                 {
-                    await WaitForReconnect(token).ConfigureAwait(false);
+                    await _reconnect.WaitAsync(token).ConfigureAwait(false);
                     var endpoint = options.Endpoints[member];
                     using var tcp = new TcpClient { NoDelay = true };
                     security.Attach(tcp);
@@ -444,30 +443,6 @@ public sealed class DataGridClient : IAsyncDisposable
         }
     }
 
-    private async Task WaitForReconnect(CancellationToken token)
-    {
-        while (true)
-        {
-            double wait;
-            lock (_sync)
-            {
-                var now = TimeProvider.System.GetTimestamp();
-                _tokens = Math.Min(
-                    2,
-                    _tokens + TimeProvider.System.GetElapsedTime(_rateTime, now).TotalSeconds * 2
-                );
-                _rateTime = now;
-                if (_tokens >= 1)
-                {
-                    _tokens--;
-                    return;
-                }
-                wait = (1 - _tokens) / 2;
-            }
-            await Task.Delay(TimeSpan.FromSeconds(wait), token).ConfigureAwait(false);
-        }
-    }
-
     public ValueTask DisposeAsync()
     {
         lock (_sync)
@@ -480,6 +455,7 @@ public sealed class DataGridClient : IAsyncDisposable
         for (var i = 0; i < 8; i++)
             await _calls.WaitAsync().ConfigureAwait(false);
         await _security.DisposeAsync().ConfigureAwait(false);
+        _reconnect.Dispose();
         _calls.Dispose();
         _disabled.Dispose();
     }
