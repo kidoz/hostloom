@@ -124,11 +124,23 @@ public sealed class RedisLeaderChannelTests
             proxy.SetEnabled(true);
         }
 
-        // Recovery: two more seconds of feed with the connection restored.
-        await Task.Delay(TimeSpan.FromSeconds(2), token);
-        await feeding.CancelAsync();
-        await producing;
-        var settledAt = DateTimeOffset.UtcNow;
+        // A timer can wake just before the boundary. Observe a real feed item
+        // at least one full lease after restoring the connection.
+        var recoveryEnd = DateTimeOffset.UtcNow + Lease;
+        try
+        {
+            await Task.Delay(Lease, token);
+            while (
+                !producing.IsCompleted
+                && (feed.Written == 0 || feed.WrittenAt(feed.Written) < recoveryEnd)
+            )
+                await Task.Delay(FeedPeriod, token);
+        }
+        finally
+        {
+            await feeding.CancelAsync();
+            await producing;
+        }
         await second.SettleUntilAsync(feed.Written);
         Assert.True(second.Elector.IsLeader);
         Assert.False(first.Elector.IsLeader);
@@ -188,7 +200,7 @@ public sealed class RedisLeaderChannelTests
         Assert.NotEmpty(afterAcquisition);
         Assert.All(afterAcquisition, sequence => Assert.Contains(sequence, onSecond.Keys));
         Assert.True(
-            settledAt - acquiredAt >= TimeSpan.FromSeconds(2),
+            feed.WrittenAt(feed.Written) >= recoveryEnd,
             "the recovery phase ran shorter than planned"
         );
     }
