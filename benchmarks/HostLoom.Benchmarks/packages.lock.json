@@ -330,6 +330,13 @@
       "hostloom.pipelines": {
         "type": "Project"
       },
+      "hostloom.ratelimiting": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
+          "System.Threading.RateLimiting": "[10.0.15, )"
+        }
+      },
       "hostloom.transport.inmemory": {
         "type": "Project",
         "dependencies": {
@@ -444,6 +451,12 @@
         "dependencies": {
           "protobuf-net.Core": "3.4.40"
         }
+      },
+      "System.Threading.RateLimiting": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "3hkp+OP+GMUhMx77aPz1t40ClF3Prmh/NklskUy1KkZHfqriOdXBFRu8j9mDhp42GhB3yKnSfXaYunoUy/kADw=="
       }
     }
   }

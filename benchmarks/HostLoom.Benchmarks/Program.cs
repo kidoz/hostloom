@@ -6,6 +6,11 @@ internal static class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args is ["--rate-limit-churn"])
+        {
+            await RateLimitChurn.RunAsync().ConfigureAwait(false);
+            return;
+        }
         if (args is ["--actor-overload"])
         {
             await ActorOverload.RunAsync().ConfigureAwait(false);

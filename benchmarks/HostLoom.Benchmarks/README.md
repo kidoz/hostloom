@@ -3,6 +3,37 @@
 BenchmarkDotNet suites for caching, distributed locking, WebSocket envelope codecs, and logging.
 Run them from the repository root on an otherwise idle machine.
 
+## In-memory rate-limit partitions
+
+Run `dotnet run -c Release --project benchmarks/HostLoom.Benchmarks -- --rate-limit-churn`
+to compare uncapped and capped stores. The [individual trials](RateLimitChurn.csv) also
+include a separate build of the original kernel at `c10af35` using the uncapped workload
+with the new constructor and capacity metadata checks removed.
+
+One closed-loop caller preloads 50,000 partitions, then attempts 100,000 distinct new keys.
+With time frozen the capped store refuses all new keys and the uncapped stores admit them.
+With rolling expiry, time advances 2 ms per key and a spent bucket expires after 100 seconds.
+One key expires per attempt, so all implementations admit every key at 50,000 live partitions.
+The uncapped periodic sweep can retain expired entries between sweeps.
+
+| Workload | Store | Final live keys | B/attempt | p95 (ns) | p99 (ns) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Frozen | Original | 150,000 | 484.8 | 250 | 375 |
+| Frozen | Uncapped | 150,000 | 484.8 | 291 | 375 |
+| Frozen | Capped | 50,000 | 440 | 250 | 375 |
+| Rolling | Original | 50,000 | 416 | 209 | 375 |
+| Rolling | Uncapped | 50,000 | 416 | 250 | 375 |
+| Rolling | Capped | 50,000 | 472 | 459 | 625 |
+
+These are medians across five trials after one warm-up per case on an Apple M4 Max,
+macOS 27.3 arm64, .NET 10.0.14, Release, workstation GC and default JIT settings.
+Latency samples cover individual `AcquirePartitionAsync` calls through lease construction.
+Allocation uses the caller thread counter over the loop. Input keys are precomputed.
+The harness checks admissions, refusal reasons and final counts outside the timed calls.
+The ordered index costs 56 additional bytes per rolling admission here. Frozen refusals
+and successful insertions do different work. These local measurements exclude contention,
+network calls and HTTP processing.
+
 ## Local catalog actors
 
 Run `dotnet run --project benchmarks/HostLoom.Benchmarks -c Release -- --actor-catalog` to compare the local actor prototype with a private bounded channel. Four producers each offer bursts of 64 observations every 2 ms. Each owner has capacity 64. The payload is a 16-byte value holding an index, an item count and a timestamp. Handlers either complete synchronously or suspend once with `Task.Yield()`. Each case warms up for eight waves and measures three trials of 80 waves, alternating implementation order. The runner checks the number of processed observations and the catalog item total against admitted work after drain.
