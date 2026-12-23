@@ -183,7 +183,7 @@ public sealed class DataGridMaintenanceTlsTests
             1,
             mapBytes: 16 * 1024 * 1024
         );
-        var leader = await lab.Cluster.Leader(token);
+        var leader = await lab.ConvergedLeader(token);
         var follower = (leader + 1) % 3;
         await lab.Cluster.Stop(follower);
         var client = lab.Client(0, leader);

@@ -372,6 +372,28 @@ public sealed class DataGridSessionPressureTlsTests
                 DataGridTimestamp.FromUtc(Clock.GetUtcNow().AddSeconds(4))
             );
 
+        // A leader can be ready after just one follower acknowledges its first
+        // entry. Before taking a member offline, also check the other follower.
+        internal async Task<int> ConvergedLeader(CancellationToken token)
+        {
+            var leader = -1;
+            await WaitFor(
+                () =>
+                {
+                    var states = Cluster.Nodes.Select(node => node!.Status).ToArray();
+                    leader = Array.FindIndex(states, state => state.Ready);
+                    return leader >= 0
+                        && states.All(state =>
+                            state.LeaderId == leader
+                            && state.Term == states[leader].Term
+                            && state.AppliedIndex >= states[leader].CommitIndex
+                        );
+                },
+                token
+            );
+            return leader;
+        }
+
         internal async Task<DataGridClientOutcome> Send(
             GridClient client,
             DataGridClientRequest request,

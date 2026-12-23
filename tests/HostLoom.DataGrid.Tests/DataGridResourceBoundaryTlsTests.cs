@@ -27,7 +27,7 @@ public sealed class DataGridResourceBoundaryTlsTests
             mapKeys: byteQuota ? 4 : 1,
             mapBytes: byteQuota ? a.ByteCount + 4 : 1024
         );
-        var leader = await lab.Cluster.Leader(token);
+        var leader = await lab.ConvergedLeader(token);
         var client = lab.Client(0, leader);
         var writer = await lab.Open(client, token);
         var editor = await lab.Open(client, token);
@@ -57,7 +57,7 @@ public sealed class DataGridResourceBoundaryTlsTests
         await lab.Compact(token);
         await lab.StopAll();
         lab.Cluster.StartAll();
-        client = lab.Client(0, await lab.Cluster.Leader(token));
+        client = lab.Client(0, await lab.ConvergedLeader(token));
         Assert.Equal(Item(refused), Item(await lab.Send(client, refusedRequest, token)));
         await AssertState(a, replacement.Version, [5, 6, 7], b);
         Assert.Equal(
