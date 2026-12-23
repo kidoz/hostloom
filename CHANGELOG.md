@@ -8,29 +8,97 @@ are derived from release tags at publish time.
 
 ## [Unreleased]
 
-- Cap resident rate-limit partitions per store with `UseInMemory(maxPartitions: 50_000)` or `new InMemoryRateLimitStore(maxPartitions: 50_000)`. The default remains uncapped. If the store is full after expiry checks, active keys keep their balances and new keys follow `OnUnavailable`. Both denied and degraded leases report `RateLimitFailureKind.Capacity` through `RateLimitMetadata.FailureKind`.
-- Generic message names now omit assembly versions. Receivers accept older frames. Upgrade receivers first or enable `UseLegacyGenericMessageNames` during rollout. `AddMessageName<T>` registers explicit names and inbound aliases.
-- In-memory requests time out during synchronous handler work. WebSocket snapshot timeouts discard buffered events and end the stream even if a provider returns normally after cancellation.
-- Distributed cache payload limits now cover complete stored envelopes and tagged negative entries on reads and writes.
-- Opt in to `RequireProductionSecurity` to validate broker TLS, credentials, reply routing, fault disclosure and WebSocket policies. CI checks the NuGet packages for experimental dependencies and assemblies.
+## [0.23.0] - 2026-12-23
 
+The twenty-seventh release of **HostLoom**. It publishes the `HostLoom.Conformance` package,
+bounds process-local rate-limit partitions, moves the repository to the .NET 11 SDK, and hardens
+messaging, caching, WebSocket and production-security behavior.
+
+`HostLoom.Conformance` is published for the first time with xUnit v3 contract checks for inbox,
+outbox, cache, lock, rate-limit and transport providers. The repository builds with .NET SDK
+11.0.100 while HostLoom packages continue to target .NET 10 and C# 14. Experimental DataGrid and
+Actors assemblies remain non-packable, carry diagnostic `HLMEXP001`, and run in separate test
+projects; the optional `HostLoom.Analyzers` package adds `HLM0018` through `HLM0021` for local
+actor messages and handlers.
+
+In-memory rate-limit stores accept a positive `maxPartitions` through
+`new InMemoryRateLimitStore(maxPartitions: 50_000)` or `UseInMemory(maxPartitions: 50_000)` and
+remain uncapped by default. At capacity an expired key can make room for a new key while active
+keys keep their balances; when no space is available the limiter applies `OnUnavailable`, and
+both denied and degraded leases report `RateLimitFailureKind.Capacity` through
+`RateLimitMetadata.FailureKind`. Generic message names now omit assembly versions: upgrade
+receivers first or enable `UseLegacyGenericMessageNames` during rollout, and `AddMessageName<T>`
+registers explicit names and inbound aliases. Opting into `RequireProductionSecurity` validates
+broker TLS, credentials, reply routing, fault disclosure and WebSocket policies.
+
+The inbox can defer delivery during store outages and separate processing leases from completed
+delivery retention through `ILeasedInboxStore`. WebSocket gateways default to 10,000 concurrent
+sessions and 16 per authenticated subject, accept a periodic credential revalidator, inherit a
+default authorization policy on routes, and bound each policy wait with `AuthorizationTimeout`
+(10 seconds by default); strict mode requires an effective policy on every route. The built-in
+JSON and MessagePack decoders accept stable memory without copying, and Protocol Buffers frames
+keep the last occurrence of a repeated byte field. Redis Data Protection validates XML encryption
+at startup and refuses unencrypted key rings outside Development unless
+`allowUnencryptedKeyRing: true` is set.
+
+Kafka rejects timestamped requests older than five minutes by default; set `MaxRequestAge = null`
+for unbounded replay. Redis and Valkey share coordination scripts. Receive pauses wait in bounded
+timer steps, and in-memory paused requests release their timer when the caller cancels or times
+out. Early in-memory stream disposal settles cancellation callbacks before releasing the handler
+scope, short-circuited retries no longer return an earlier response, kill-switch policies reject
+non-finite thresholds and keep refusals retryable only before execution starts, and ambiguous
+event contracts are rejected at registration.
+
+Upgrading from 0.22.1 requires action for the generic message-name wire change: deploy receivers
+before senders or enable `UseLegacyGenericMessageNames`. WebSocket gateways now cap sessions and
+authorization policy waits by default; raise `MaximumConcurrentSessions`,
+`MaximumSessionsPerSubject`, or `AuthorizationTimeout` where needed, and set `MaxRequestAge = null`
+if Kafka must accept older timestamped requests. `RequireProductionSecurity` and bounded
+in-memory rate-limit partitions are opt-in. Dependencies move to `MessagePack` 4.1.2 (the
+`hostloom.msgpack.v1` wire format is unchanged), `StackExchange.Redis` 3.6.0, `RabbitMQ.Client`
+7.3.1, `ValkeyDotNet` 1.3.0, `Microsoft.Extensions.*` 10.0.16, `protobuf-net` 3.4.68, `Serilog`
+4.4.2, `CsCheck` 5.0.2, `xunit.v3` 4.0.4, and the FusionCache benchmark comparison 2.10.0.
+`HostLoom.Conformance` is published for the first time, so the published set is 46 packages; the
+other packages carry the changes above. `@hostloom/websocket-client` is not part of this NuGet
+set and stays at 0.4.0 with unreleased changes in its own changelog.
+
+### Added
+
+- `HostLoom.Conformance` packages xUnit v3 contract checks for inbox, outbox, cache, lock, rate-limit and transport providers. Experimental DataGrid and Actors assemblies carry diagnostic `HLMEXP001` and run in separate test projects.
+- Cap resident rate-limit partitions per store with `UseInMemory(maxPartitions: 50_000)` or `new InMemoryRateLimitStore(maxPartitions: 50_000)`. The default remains uncapped. If the store is full after expiry checks, active keys keep their balances and new keys follow `OnUnavailable`. Both denied and degraded leases report `RateLimitFailureKind.Capacity` through `RateLimitMetadata.FailureKind`.
+- Opt in to `RequireProductionSecurity` to validate broker TLS, credentials, reply routing, fault disclosure and WebSocket policies. CI checks the NuGet packages for experimental dependencies and assemblies.
 - `HostLoom.Analyzers` adds `HLM0021` for blocking calls inside local actor handlers. Blocking on a recognized HostLoom operation still produces only `HLM0002`. Both rules skip known zero-timeout polls and completed tasks.
 - `HostLoom.Analyzers` adds `HLM0020` for discarded tasks that can access a local actor after its handler completes, including explicit discards and `Task.Run` callbacks that capture the actor.
 - `HostLoom.Analyzers` adds `HLM0019` for direct `async void` calls and callbacks in experimental local actor handlers.
 - The optional `HostLoom.Analyzers` package adds `HLM0018` for public writable members and common mutable collections in messages sent to experimental local actors.
-- The repository builds with .NET SDK 11.0.100. HostLoom packages continue to target .NET 10 and use C# 14.
-
-- `HostLoom.Conformance` packages xUnit v3 contract checks for inbox, outbox, cache, lock, rate-limit and transport providers. Experimental DataGrid and Actors assemblies carry diagnostic `HLMEXP001` and run in separate test projects.
 - WebSocket gateways default to 10,000 concurrent sessions and 16 per authenticated subject. Each cap accepts null to disable it. Applications can register a periodic credential revalidator.
-- The built-in WebSocket JSON and MessagePack decoders accept stable memory without copying the input. Custom span codecs continue to work.
-- The inbox can defer delivery during store outages. Stores implementing `ILeasedInboxStore` support separate processing leases and completed-delivery retention.
+- Add `AuthorizationTimeout` to WebSocket gateway options, 10 seconds by default, bounding each request and subscription policy wait. A policy that throws or exceeds the timeout returns `forbidden` and logs `WebSocketAuthorizationFailed`.
 - WebSocket routes can inherit a default authorization policy. Strict mode requires an effective policy on every route. Startup warns about unrestricted keyed topics.
+- The inbox can defer delivery during store outages. Stores implementing `ILeasedInboxStore` support separate processing leases and completed-delivery retention.
+
+### Changed
+
+- Generic message names now omit assembly versions. Receivers accept older frames. Upgrade receivers first or enable `UseLegacyGenericMessageNames` during rollout. `AddMessageName<T>` registers explicit names and inbound aliases.
+- The repository builds with .NET SDK 11.0.100. HostLoom packages continue to target .NET 10 and use C# 14.
+- The built-in WebSocket JSON and MessagePack decoders accept stable memory without copying the input. Custom span codecs continue to work.
 - Redis Data Protection validates XML encryption at startup. Outside Development, configure an encryptor or opt in with `allowUnencryptedKeyRing: true`. Hosted applications warm the Redis connection before key-ring use.
 - Redis and Valkey share coordination scripts. An invalid tag index now leaves a tagged Valkey write untouched.
 - Kafka rejects timestamped requests older than five minutes by default. Set `MaxRequestAge = null` for unbounded replay. Broker diagnostics warn about remote RabbitMQ guest accounts and Kafka SASL over plaintext.
 - Unknown request types produce bounded fault diagnostics and rate-limited warnings. Fault envelopes use the configured clock.
 - CI restores locked NuGet dependencies, runs Python checks, and validates packable APIs against release 0.22.1. Broker fixtures use immutable image digests.
 - Dependencies: `MessagePack` 4.1.2 (the `hostloom.msgpack.v1` wire format is unchanged), `StackExchange.Redis` 3.6.0, `RabbitMQ.Client` 7.3.1, `ValkeyDotNet` 1.3.0, `Microsoft.Extensions.*` 10.0.16, `protobuf-net` 3.4.68, `Serilog` 4.4.2, `CsCheck` 5.0.2, `xunit.v3` 4.0.4, and the FusionCache benchmark comparison 2.10.0.
+
+### Fixed
+
+- In-memory requests time out during synchronous handler work. WebSocket snapshot timeouts discard buffered events and end the stream even if a provider returns normally after cancellation.
+- Distributed cache payload limits now cover complete stored envelopes and tagged negative entries on reads and writes.
+- Receive pauses with deadlines beyond the timer range wait in bounded steps, and in-memory paused requests release their timer when the caller cancels or times out.
+- Early disposal of an in-memory stream waits for cancellation callbacks before disposing the handler scope, combining callback and disposal failures.
+- A retry that short-circuits after a filter failure no longer returns the previous handler response.
+- Kill-switch policies reject non-finite trip thresholds. Kill-switch refusals remain retryable only before handler execution starts; a refusal from nested work after execution begins follows the normal request fault path.
+- Event contract registration rejects one message type mapped to two different event contracts.
+- After an event decodes, a malformed-envelope or expired-request receive pipeline failure surfaces as an `InvalidOperationException` with the cause preserved, and Kafka rewinds the event for redelivery.
+- Local-tier set-if-absent frees the key at `LocalExpiration` when no distributed store is configured.
 - Protocol Buffers WebSocket frames keep the last occurrence of a repeated byte field instead of appending, matching other implementations.
 
 ## [0.22.1] - 2026-11-20
@@ -2615,7 +2683,8 @@ is a build break on upgrade rather than a silent change.
 - RabbitMQ and Kafka are optional transport packages. Core pipelines and the in-memory transport
   do not require an external broker.
 
-[Unreleased]: https://github.com/kidoz/hostloom/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/kidoz/hostloom/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/kidoz/hostloom/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/kidoz/hostloom/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/kidoz/hostloom/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/kidoz/hostloom/compare/v0.20.0...v0.21.0
