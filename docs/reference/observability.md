@@ -158,7 +158,8 @@ Identity is the `hostloom.lock.namespace` tag.
 Kernel instruments carry `hostloom.rate.namespace`, never a raw limiter key or URL. Acquisition
 instruments also carry `hostloom.rate.outcome` (`acquired`, `rejected`, `degraded`, or
 `unavailable`). Store errors replace the outcome tag with `hostloom.rate.failure.kind`
-(`unavailable`, `timeout`, or `other`).
+(`unavailable`, `timeout`, `capacity`, or `other`). A full in-memory store reports `capacity`
+for a new key under both unavailable policies. Token exhaustion reports only `rejected`.
 
 | Instrument | Type | Meaning |
 | --- | --- | --- |

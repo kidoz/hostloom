@@ -33,6 +33,11 @@ if (!lease.IsAcquired)
 failed lease without store I/O so hosts such as ASP.NET Core can fall back to asynchronous
 acquisition. Token-bucket leases do not refund permits on disposal.
 
+Use `new InMemoryRateLimitStore(maxPartitions: 50_000)` to cap resident keys per store.
+The default is uncapped. At the limit, an expired key can make room for a new key. Active keys
+keep their balances. If no space is available, the limiter reports `RateLimitFailureKind.Capacity`
+through `RateLimitMetadata.FailureKind` on both unavailable and degraded leases.
+
 The store receives fully prefixed `{namespace}:rate:{key}` keys. A rejected lease can contain
 `MetadataName.RetryAfter` and `RateLimitMetadata.RemainingPermits`. Store failure is different from
 quota exhaustion: `OnUnavailable = Deny` (the default) returns unavailable metadata, while explicit

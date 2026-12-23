@@ -71,6 +71,42 @@ does not report current remote availability. Token-bucket lease disposal does no
 A successful lease can report `RateLimitMetadata.RemainingPermits`. An exhausted lease can carry
 `MetadataName.RetryAfter`. There is no background replenisher and no globally ordered queue.
 
+## Bound process-local partitions
+
+Use a positive `maxPartitions` to limit the number of resident keys per in-memory store.
+For example, to give two profiles independent budgets in each process, register each separately.
+
+```csharp
+builder.Services
+    .AddHostLoomRateLimiting("orders-read", options => options.Namespace = "orders")
+    .UseInMemory(maxPartitions: 50_000);
+builder.Services
+    .AddHostLoomRateLimiting("orders-write", options => options.Namespace = "orders")
+    .UseInMemory(maxPartitions: 10_000);
+```
+
+For manual composition use `new InMemoryRateLimitStore(maxPartitions: 50_000)`.
+Limiters sharing that instance share its cap. Fixed keys, dynamic partitions and zero-permit
+probes all use the same space. `MaxPartitions` is null by default, including with
+`.UseInMemory()`. `MaxKeyLength` separately bounds the length of each consumer key.
+
+At capacity, existing keys retain their balances and refill normally. Each acquisition can
+reclaim one expired key before admission. A new key that cannot fit leaves no state behind.
+The store keeps one ordered expiry entry per key and checks the earliest deadline under the
+same lock as insertion. Reading `Count` reclaims all expired entries and is unnecessary for
+admission. The cap bounds resident keys per process, not bytes or requests across replicas.
+
+| Result | Lease | Default endpoint response |
+| --- | --- | --- |
+| Insufficient tokens | Rejected with `RetryAfter` | 429 |
+| Full store, default `Deny` | Rejected with `RateLimitMetadata.Unavailable` and no token retry delay | 503 |
+| Full store, explicit `Allow` | Acquired with `RateLimitMetadata.Degraded`, without charging tokens | Request proceeds |
+
+Both capacity outcomes expose `RateLimitFailureKind.Capacity` through
+`lease.TryGetMetadata(RateLimitMetadata.FailureKind, out var kind)`. Calling the store
+directly throws `RateLimitStoreException` with that kind. The limiter applies the policy and
+records `hostloom.rate.failure.kind=capacity` on the store error counter without a key label.
+
 ## Incoming endpoint policies
 
 Reference `HostLoom.AspNetCore.RateLimiting` and the selected store package in the web application.

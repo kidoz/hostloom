@@ -25,6 +25,11 @@ the same named connection as caching and locking when the profile and backend ma
 profiles isolate their connections. Readiness uses the backend probe when available and never
 changes liveness.
 
+Use `.UseInMemory(maxPartitions: 50_000)` for a positive limit on resident keys.
+Each named profile gets its own store and limit per process. Plain `.UseInMemory()` is uncapped.
+When the store has no room for a new key, the limiter applies `OnUnavailable` and exposes
+`RateLimitFailureKind.Capacity` through `RateLimitMetadata.FailureKind`.
+
 Resolve the default limiter as `RateLimiter`, or a named limiter with
 `GetRequiredKeyedService<RateLimiter>("catalog-api")`. `DistributedRateLimiter` is registered as a
 concrete service too. The container owns the limiter and store; an HTTP handler does not dispose
