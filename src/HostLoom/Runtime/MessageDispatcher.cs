@@ -226,7 +226,7 @@ internal sealed partial class MessageDispatcher
             await _receivePipeline.SendAsync(receiveContext).ConfigureAwait(false);
             RecordRetries(receiveContext, tags);
 
-            if (!receiveContext.Handled)
+            if (!receiveContext.TryGetResponse(out var response))
             {
                 // A success envelope would carry no body, and the caller would blame the wire for
                 // a malformed reply. The fault names no filter, like every framework fault.
@@ -253,7 +253,7 @@ internal sealed partial class MessageDispatcher
                 MessageType = request.ResponseType,
                 ResponseType = request.ResponseType,
                 SentAt = _clock.GetUtcNow(),
-                Body = _serializer.Serialize(receiveContext.Response, registration.ResponseType),
+                Body = _serializer.Serialize(response, registration.ResponseType),
             };
 
             var encoded = WireEnvelopeCodec.Encode(envelope);

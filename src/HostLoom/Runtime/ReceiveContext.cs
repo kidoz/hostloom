@@ -66,7 +66,7 @@ public sealed class RequestReceiveContext : ReceiveContext
         : base(endpoint, messageId, messageType, message, cancellationToken) =>
         _executorType = executorType;
 
-    internal object? Response { get; private set; }
+    private (RetryAttempt? Attempt, object? Value)? _response;
 
     // Only the kill switch can mark a refusal for this delivery. A nested send can
     // throw the same exception after the handler has already performed work.
@@ -74,11 +74,21 @@ public sealed class RequestReceiveContext : ReceiveContext
 
     internal bool ExecutionStarted { get; private set; }
 
-    /// <summary>
-    /// Whether the handler ran to completion. A receive filter that ends the pipeline early
-    /// leaves it unset, and there is then no response to send.
-    /// </summary>
-    internal bool Handled { get; private set; }
+    // A filter can fail after the handler returns. A retry that short-circuits must
+    // not inherit that response. Nested retries can reuse a number, but each retry
+    // installs a fresh payload. ExecutionStarted still covers the entire delivery.
+    internal bool TryGetResponse(out object? response)
+    {
+        TryGetPayload<RetryAttempt>(out var current);
+        if (_response is { } result && ReferenceEquals(result.Attempt, current))
+        {
+            response = result.Value;
+            return true;
+        }
+
+        response = null;
+        return false;
+    }
 
     private protected override async ValueTask ExecuteAsync(
         IServiceProvider provider,
@@ -86,9 +96,12 @@ public sealed class RequestReceiveContext : ReceiveContext
     )
     {
         ExecutionStarted = true;
+        TryGetPayload<RetryAttempt>(out var attempt);
         var executor = (IRequestExecutor)provider.GetRequiredService(_executorType);
-        Response = await executor.ExecuteAsync(Message, cancellationToken).ConfigureAwait(false);
-        Handled = true;
+        _response = (
+            attempt,
+            await executor.ExecuteAsync(Message, cancellationToken).ConfigureAwait(false)
+        );
     }
 }
 

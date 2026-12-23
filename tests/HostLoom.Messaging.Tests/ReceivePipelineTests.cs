@@ -198,6 +198,48 @@ public sealed class ReceivePipelineTests
         Assert.Equal(0, attempts.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_short_circuited_retry_cannot_return_the_previous_response(bool nested)
+    {
+        // When nested, the inner retry succeeds on attempt one, then the
+        // outer retry also gets number one but never invokes the handler.
+        var attempts = new Attempts { FailUntil = nested ? 2 : 1 };
+        using var host = await StartAsync(
+            attempts,
+            pipe =>
+            {
+                pipe.UseRetry(RetryPolicy.Immediate(1))
+                    .Use(
+                        async (context, next) =>
+                        {
+                            if (context.TryGetPayload<RetryAttempt>(out _))
+                                return;
+
+                            await next.SendAsync(context);
+                            throw new InvalidOperationException(
+                                "Commit failed after the handler returned."
+                            );
+                        }
+                    );
+                if (nested)
+                    pipe.UseRetry(RetryPolicy.Immediate(1));
+            }
+        );
+
+        var failure = await Assert.ThrowsAsync<RemoteRequestException>(async () =>
+            await ClientOf(host)
+                .GetResponseAsync(
+                    "flaky",
+                    new Flaky(),
+                    cancellationToken: TestContext.Current.CancellationToken
+                )
+        );
+        Assert.Equal("HandlerNotRun", failure.ErrorType);
+        Assert.Equal(attempts.FailUntil, attempts.Count);
+    }
+
     private static async Task<IHost> StartAsync(
         Attempts attempts,
         Action<PipeBuilder<ReceiveContext>>? configure
