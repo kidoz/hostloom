@@ -1,64 +1,86 @@
-using System.Buffers;
 using MessagePack;
-using MessagePack.Formatters;
 
 namespace HostLoom.AspNetCore.WebSockets;
 
 /// <summary>
-/// Writes a <see cref="Guid"/> as 16 big-endian bytes. MessagePack's built-in formatter spells a
+/// Writes a <see cref="Guid"/> as 16 big-endian bytes. MessagePack's built-in formatter spells an
 /// identifier as 36 ASCII characters, which more than doubles the size of every event frame and
 /// disagrees with the byte order the Protocol Buffers contract publishes for the same field.
 /// </summary>
-internal sealed class BinaryGuidMessagePackFormatter : IMessagePackFormatter<Guid>
+internal sealed partial class BinaryGuidMessagePackFormatter<TWriteBuffer, TReadBuffer>
+    : IMessagePackFormatter<TWriteBuffer, TReadBuffer, Guid>
 {
-    public static readonly BinaryGuidMessagePackFormatter Instance = new();
+    public void Initialize(MessagePackFormatterResolver resolver) { }
 
-    public void Serialize(
-        ref MessagePackWriter writer,
-        Guid value,
-        MessagePackSerializerOptions options
-    )
+    public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, Guid value)
     {
         Span<byte> bytes = stackalloc byte[16];
         _ = value.TryWriteBytes(bytes, bigEndian: true, out _);
-        writer.Write(bytes);
+        buffer.WriteBinary(bytes);
     }
 
-    public Guid Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
+    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref Guid value)
     {
-        if (reader.ReadBytes() is not { Length: 16 } sequence)
+        if (buffer.ReadBinary() is not { Length: 16 } bytes)
         {
             throw new MessagePackSerializationException("A frame identifier must be 16 bytes.");
         }
 
-        Span<byte> bytes = stackalloc byte[16];
-        sequence.CopyTo(bytes);
-        return new Guid(bytes, bigEndian: true);
+        value = new Guid(bytes, bigEndian: true);
     }
 }
 
-/// <summary>Applies <see cref="BinaryGuidMessagePackFormatter"/> to the optional frame identifiers.</summary>
-internal sealed class NullableBinaryGuidMessagePackFormatter : IMessagePackFormatter<Guid?>
+/// <summary>Applies <see cref="BinaryGuidMessagePackFormatter{TWriteBuffer, TReadBuffer}"/> to the optional frame identifiers.</summary>
+internal sealed partial class NullableBinaryGuidMessagePackFormatter<TWriteBuffer, TReadBuffer>
+    : IMessagePackFormatter<TWriteBuffer, TReadBuffer, Guid?>
 {
-    public static readonly NullableBinaryGuidMessagePackFormatter Instance = new();
+    public void Initialize(MessagePackFormatterResolver resolver) { }
 
-    public void Serialize(
-        ref MessagePackWriter writer,
-        Guid? value,
-        MessagePackSerializerOptions options
-    )
+    public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, Guid? value)
     {
         if (value is not { } identifier)
         {
-            writer.WriteNil();
+            buffer.WriteNil();
             return;
         }
 
-        BinaryGuidMessagePackFormatter.Instance.Serialize(ref writer, identifier, options);
+        Span<byte> bytes = stackalloc byte[16];
+        _ = identifier.TryWriteBytes(bytes, bigEndian: true, out _);
+        buffer.WriteBinary(bytes);
     }
 
-    public Guid? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options) =>
-        reader.TryReadNil()
-            ? null
-            : BinaryGuidMessagePackFormatter.Instance.Deserialize(ref reader, options);
+    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref Guid? value)
+    {
+        if (buffer.TryReadNil())
+        {
+            value = null;
+            return;
+        }
+
+        if (buffer.ReadBinary() is not { Length: 16 } bytes)
+        {
+            throw new MessagePackSerializationException("A frame identifier must be 16 bytes.");
+        }
+
+        value = new Guid(bytes, bigEndian: true);
+    }
+}
+
+/// <summary>Supplies the binary frame identifier formatters ahead of the built-in chain.</summary>
+internal sealed partial class BinaryGuidFormatterFactory : MessagePackFormatterFactory
+{
+    public override object? CreateFormatter<TWriteBuffer, TReadBuffer>(Type type)
+    {
+        if (type == typeof(Guid))
+        {
+            return new BinaryGuidMessagePackFormatter<TWriteBuffer, TReadBuffer>();
+        }
+
+        if (type == typeof(Guid?))
+        {
+            return new NullableBinaryGuidMessagePackFormatter<TWriteBuffer, TReadBuffer>();
+        }
+
+        return null;
+    }
 }

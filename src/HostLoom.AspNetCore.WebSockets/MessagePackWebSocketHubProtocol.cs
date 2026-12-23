@@ -1,23 +1,16 @@
 using System.Net.WebSockets;
 using MessagePack;
-using MessagePack.Resolvers;
 
 namespace HostLoom.AspNetCore.WebSockets;
 
 public sealed class MessagePackWebSocketHubProtocol : IWebSocketHubProtocol
 {
-    private static readonly MessagePackSerializerOptions SerializerOptions =
-        MessagePackSerializerOptions
-            .Standard.WithResolver(
-                CompositeResolver.Create(
-                    [
-                        BinaryGuidMessagePackFormatter.Instance,
-                        NullableBinaryGuidMessagePackFormatter.Instance,
-                    ],
-                    [StandardResolver.Instance]
-                )
-            )
-            .WithSecurity(MessagePackSecurity.UntrustedData);
+    private static readonly MessagePackSerializerOptions SerializerOptions = new(
+        MessagePackFormatterFactory.Combine(
+            new BinaryGuidFormatterFactory(),
+            MessagePackFormatterFactory.Default
+        )
+    );
 
     public const string ProtocolName = "hostloom.msgpack.v1";
 
@@ -31,7 +24,7 @@ public sealed class MessagePackWebSocketHubProtocol : IWebSocketHubProtocol
     {
         try
         {
-            return MessagePackSerializer.Deserialize<HubFrame>(payload, SerializerOptions)
+            return MessagePackSerializer.Deserialize<HubFrame>(payload.Span, SerializerOptions)
                 ?? throw new InvalidDataException("The MessagePack frame was null.");
         }
         catch (MessagePackSerializationException exception)
