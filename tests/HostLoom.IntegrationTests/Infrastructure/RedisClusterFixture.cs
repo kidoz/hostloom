@@ -136,8 +136,9 @@ internal sealed class RedisClusterFixture
             await GatewayCommandAsync($"set server primaries/node{port} state maint", token);
             await GatewayCommandAsync($"shutdown sessions server primaries/node{port}", token);
         }
-        await GatewayCommandAsync($"set server primaries/node{target} health up", token);
+        // Leaving maintenance resets health. Force the replica up only once it is ready.
         await GatewayCommandAsync($"set server primaries/node{target} state ready", token);
+        await GatewayCommandAsync($"set server primaries/node{target} health up", token);
         await WaitForGatewayRoleAsync(replica.NodeId, "slave", token);
     }
 
