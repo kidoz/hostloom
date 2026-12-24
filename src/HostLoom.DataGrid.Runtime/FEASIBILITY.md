@@ -183,12 +183,59 @@ one immutable identity is bounded to 45 seconds; an expired resolution reports t
 failure separately from an enclosing deadline. Population is bounded to 300 seconds, identity drain
 to 45 seconds, the case to 840 seconds and the container command to 900 seconds. Each phase
 permits at most 100000 invocation records; reaching that bound stops rather than truncates.
-No numerical latency/throughput stop-go threshold is invented. A full 27-case campaign and
-explicit target decisions remain necessary before performance acceptance.
+The runner has no numerical service targets. The [December campaign](#december-2026-campaign)
+records all 27 cases and the local review criteria. Service owners still need to decide
+which targets apply to a deployment.
 
 An increase in cgroup OOM-kill count after the driver's first resource snapshot immediately
 cancels the case and reports `infeasible`. The triggering snapshot is flushed before cancellation.
 The runner does not keep timing a baseline workload after an unintended OOM member loss.
+
+## December 2026 campaign
+
+On 24 December, all 27 full cases completed serially on one source snapshot based on
+`4e9f0f4`. The client used the default reconnect budget. The snapshot also included the
+0.23.0 package validation baseline and an internal constructor for a clock-controlled
+diagnostic test. Each case used the bounded GC profile above, three processes in one
+Linux ARM64 container, SDK 11.0.100 and .NET 10.0.15. All cases acknowledged 100000 initial
+writes and completed both timed windows. This campaign is separate from the earlier runs below.
+
+Each row gives the range across nine samples (three batch sizes and three seeds).
+Latency columns show the range of per-case p99s. A logical write includes repeated SDK
+calls for the same mutation and must start and resolve within the sample to enter its p99.
+
+| Workers | Successful calls/s | Refused / started | Successful call p99 | Logical write p99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.997–2.003 | 0–0.17% | 515–529 ms | 0.51–0.90 s |
+| 16 | 8.000–8.007 | 46.22–49.44% | 1534–1733 ms | 12.72–73.75 s |
+| 64 | 7.993–8.003 | 83.15–83.38% | 1495–1725 ms | 21.20–107.02 s |
+
+Batch 128 delivered 256 items/s at one worker and 1024–1025 items/s at 16 or 64.
+The extra workers increased retries with little change in successful calls/s. At batch 32,
+64 workers and seed 29, the write at p99 took 72 SDK calls (214 physical attempts).
+The first 71 returned 53 quorum-unavailable responses and 18 redirects without possible
+admission. The final call succeeded in 515 ms after 107.02 seconds of total logical latency.
+
+Of 176383 sample starts, 48605 succeeded within the window and 127754 were refused.
+All 12 unknown writes finished just after the sample cutoff. Each digest and request
+number matched a completed settlement record. There were no SDK timeouts, item failures
+or unresolved mutations. Leader loss to a verified strong read took 0.55–2.06 seconds.
+Whole-group restart to verified replay and read took 1.11–2.58 seconds. All cases verified
+both recovery paths. No member faults or cgroup OOMs were observed.
+
+The local review required at least 99% in-window success, at most 1% refusals and zero
+unknowns or SDK timeouts per sample. All 18 higher-concurrency cases missed both rate
+criteria. The resource check reserved 10% of the two GiB for bursts and flagged increases
+in cgroup memory-limit events. Sampled usage exceeded 90% in 25 cases and the event
+counter rose in 15. File cache accounted for 450–738 MiB at the sampled usage peaks.
+Individual process probes were incomplete in 76 of 8100 sample rows.
+
+Keep the prototype experimental. The next measurement should test bounded caller admission
+and retry pacing at the same listener limit, reporting the time spent waiting and the
+logical write tail. Deployment targets, contextual Redis and Valkey workloads, alert delivery,
+independent hosts and device durability remain open.
+
+## Earlier development runs
 
 Full-size capacity remains unqualified in this two-GiB fixture. Runtime-default attempts hit
 cgroup OOM; bounded-GC attempts expose managed allocation failures without a cgroup kill. A
@@ -365,5 +412,4 @@ recovery with zero unresolved mutations, OOMs or member faults.
 At batch 32 and concurrency 16, seeds 17 and 43 delivered 8.00 and 7.98 successful
 requests/s, with refusal rates of 46.38% and 45.81%, respectively. Seed 17 settled
 all five pending mutations and verified both recovery checks with zero OOMs or
-member faults. Sixteen of 27 workload cases have completed on this build. The
-remaining workload cases, contextual measurements and target decisions are open.
+member faults. That build completed sixteen of 27 workload cases.
