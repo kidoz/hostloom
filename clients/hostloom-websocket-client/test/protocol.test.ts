@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import {
     decodeJsonPayload,

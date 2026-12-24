@@ -53,21 +53,21 @@
     "typescript"
   ],
   "overrides": {
-    "minimatch": "11.0.12"
+    "minimatch": "11.0.22"
   },
   "devDependencies": {
-    "@babel/core": "8.0.6",
-    "@babel/eslint-parser": "8.0.1",
-    "@babel/preset-typescript": "8.0.1",
+    "@babel/core": "8.1.9",
+    "@babel/eslint-parser": "8.1.8",
+    "@babel/preset-typescript": "8.1.8",
     "@eslint/js": "10.0.1",
-    "@types/node": "24.19.4",
-    "eslint": "10.11.0",
-    "eslint-config-prettier": "10.1.8",
-    "fast-check": "4.11.0",
-    "globals": "17.12.0",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "fast-check": "5.0.1",
+    "globals": "17.15.1",
     "jiti": "2.7.0",
-    "prettier": "3.9.8",
-    "typescript": "7.0.2",
-    "vitest": "5.0.5"
+    "prettier": "3.10.3",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   }
 }
