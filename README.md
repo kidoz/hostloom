@@ -1085,7 +1085,7 @@ dotnet restore HostLoom.slnx --force-evaluate
 dotnet restore HostLoom.slnx --locked-mode
 ```
 
-Packing validates the public package surface against version 0.22.1. Update
+Packing validates the public package surface against version 0.23.0. Update
 `PackageValidationBaselineVersion` in `Directory.Build.targets` after each release.
 A new package enters baseline comparison after its first publication.
 
