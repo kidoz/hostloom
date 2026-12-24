@@ -150,6 +150,13 @@ public sealed class DataGridDiagnosticsTests
         using var capture = new DataGridMeterCapture();
         using var fixture = new DataGridPeerFixture();
         using var certificate = fixture.Issue("catalog-client.example", clientOnly: true);
+        // Consume both initial credits and freeze refill. All eight reservations then
+        // stay occupied even on platforms that reject a TLS handshake immediately.
+        var clock = new TestClock();
+        using var reconnect = new DataGridReconnectBudget(clock);
+        var token = TestContext.Current.CancellationToken;
+        await reconnect.WaitAsync(token);
+        await reconnect.WaitAsync(token);
         await using var client = new GridClient(
             new(
                 fixture.Configuration,
@@ -167,23 +174,25 @@ public sealed class DataGridDiagnosticsTests
                     ))
                     .ToArray(),
                 fixture.Build
-            )
+            ),
+            history: null,
+            reconnect
         );
         var request = DataGridClientRequest.Read(
             DataGridPeerFixture.Map,
             [DataGridPeerFixture.Key]
         );
-        // These owned TCP listeners deliberately never speak TLS. Calls reserve their SDK reservations
-        // synchronously before yielding at handshake/reconnect; no server or guessed delay is needed.
         var pending = Enumerable
             .Range(0, 8)
-            .Select(_ => client.ExecuteAsync(request, TestContext.Current.CancellationToken))
+            .Select(_ => client.ExecuteAsync(request, token))
             .ToArray();
-        var refused = await client.ExecuteAsync(request, TestContext.Current.CancellationToken);
+        Assert.All(pending, call => Assert.False(call.IsCompleted));
+        var refused = await client.ExecuteAsync(request, token);
         Assert.Equal(DataGridClientFailureCode.CapacityExceeded, refused.Reply.Failure!.Code);
         Assert.False(refused.MayHaveBeenAdmitted);
         client.Disable();
         var results = await Task.WhenAll(pending);
+        Assert.Equal(0, clock.PendingTimers);
         Assert.All(results, result => Assert.False(result.MayHaveBeenAdmitted));
         Assert.Equal(9, capture.Sum("client.calls"));
         Assert.Equal(0, capture.Sum("client.timeouts"));

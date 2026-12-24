@@ -27,15 +27,22 @@ public sealed class DataGridClient : IAsyncDisposable
     private readonly CancellationTokenSource _disabled = new();
     private readonly object _sync = new();
     private Task? _shutdown;
-    private readonly DataGridReconnectBudget _reconnect = new(TimeProvider.System);
+    private readonly DataGridReconnectBudget _reconnect;
     private int _preferred;
+
+    public DataGridClient(DataGridClientOptions options, DataGridClientHistory? history = null)
+        : this(options, history, null) { }
 
     [SuppressMessage(
         "Reliability",
         "CA2000:Dispose objects before losing scope",
         Justification = "The store owns validated client credentials through the last captured call."
     )]
-    public DataGridClient(DataGridClientOptions options, DataGridClientHistory? history = null)
+    internal DataGridClient(
+        DataGridClientOptions options,
+        DataGridClientHistory? history,
+        DataGridReconnectBudget? reconnect
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
         _configuration = options.Configuration;
@@ -43,6 +50,7 @@ public sealed class DataGridClient : IAsyncDisposable
         _routes = options.Endpoints;
         _build = options.Build;
         _security = new(DataGridOwnedClientCredentials.Create(options), 8);
+        _reconnect = reconnect ?? new(TimeProvider.System);
         _history = history;
         _preferred = options.InitialMember;
     }
