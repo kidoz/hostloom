@@ -8,6 +8,10 @@ are derived from release tags at publish time.
 
 ## [Unreleased]
 
+### Changed
+
+- Changed the HostLoom license from MIT to Apache-2.0. NuGet packages now include the license text.
+
 ## [0.23.0] - 2026-12-23
 
 The twenty-seventh release of **HostLoom**. It publishes the `HostLoom.Conformance` package,

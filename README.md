@@ -2,7 +2,7 @@
 
 [![Language](https://img.shields.io/badge/language-C%23-512BD4)](https://learn.microsoft.com/dotnet/csharp/)
 [![.NET SDK](https://img.shields.io/badge/.NET%20SDK-11.0.100-512BD4)](https://github.com/kidoz/hostloom/blob/main/global.json)
-[![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/kidoz/hostloom/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/kidoz/hostloom/blob/main/LICENSE)
 
 **HostLoom** is a Spring-inspired application framework for
 .NET 10 and C# 14. It began as typed request/response messaging over
@@ -1231,6 +1231,6 @@ See the [security policy](SECURITY.md) for supported versions and private report
 
 ## License
 
-HostLoom is licensed under the [MIT License](LICENSE).
+HostLoom is licensed under the [Apache License, Version 2.0](LICENSE).
 
 Copyright (c) 2026 Aleksandr Pavlov.

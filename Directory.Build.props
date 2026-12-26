@@ -24,7 +24,7 @@
     <PackageProjectUrl>https://github.com/kidoz/hostloom</PackageProjectUrl>
     <RepositoryUrl>https://github.com/kidoz/hostloom</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageTags>hostloom;messaging;pipelines;request-response</PackageTags>
     <IncludeSymbols>true</IncludeSymbols>

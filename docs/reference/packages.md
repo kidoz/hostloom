@@ -193,7 +193,7 @@ package states that rather than asserting a compatibility it cannot verify.
 | Target framework | `net10.0` (analyzers: `netstandard2.0`) |
 | Language version | C# 14 |
 | SDK pin | 11.0.100 (pinned in `global.json`) |
-| License | MIT |
+| License | [Apache-2.0](https://github.com/kidoz/hostloom/blob/main/LICENSE) |
 
 The routine .NET pull-request/main workflow and release workflow publish and execute all six
 native samples: caching, logging, mapping, generators, composition, and standalone Valkey.

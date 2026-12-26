@@ -11,6 +11,9 @@
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.23.0</PackageValidationBaselineVersion>
   </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
   <ItemGroup Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(_HostLoomSourceDirectory)')) and '$(MSBuildProjectName)' != 'HostLoom.Analyzers'">
     <!-- The analyzers use this marker instead of package-name heuristics. Every current and
          future framework project beneath src/ receives it automatically. -->
