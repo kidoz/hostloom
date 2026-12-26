@@ -6,6 +6,7 @@ independent [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 - Reduced temporary strings during duplicate-key checks on JSON frames.
+- Changed the client license from MIT to Apache-2.0.
 
 ## [0.4.0] - 2026-10-27
 

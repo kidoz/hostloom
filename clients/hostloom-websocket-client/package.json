@@ -41,7 +41,7 @@
     "url": "git+https://github.com/kidoz/hostloom.git",
     "directory": "clients/hostloom-websocket-client"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "publishConfig": {
     "access": "public",
     "provenance": true,

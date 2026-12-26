@@ -249,3 +249,9 @@ Releases use GitHub OIDC without a long-lived write credential and publish prove
 automatically. A manual run packages and uploads the current version without publishing by default;
 select a `websocket-client-vX.Y.Z` tag (a branch is refused) and explicitly enable its `publish`
 input only for controlled recovery.
+
+## License
+
+`@hostloom/websocket-client` is licensed under the [Apache License, Version 2.0](LICENSE).
+
+Copyright (c) 2026 Aleksandr Pavlov.
